@@ -6,6 +6,7 @@ const model = {data:null,key:null,config:null,checks:{version:2,rows:{}},view:'t
 const labels = {notifications:'Notifiche candidature',connections:'Connessioni e configurazione',integrations:'Integrazioni',intelligence:'Job Intelligence','parma-research':'Parma · opportunità ottobre 2026',saved:'Salvati LinkedIn e Indeed',agent:'Salvati da AI Job Agent',tracker:'Tracker candidature',sheet:'Foglio candidature',newsletter:'Newsletter / Brief',jobs:'Tutti gli annunci',companies:'Aziende e recruiter',documents:'Libreria CV',reviews:'Revisioni ATS','linkedin-profile':'Profilo LinkedIn','linkedin-cv':'LinkedIn: da integrare o correggere','portfolio-review':'Revisione portfolio',impact:'Impatto CV'};
 labels['favorite-companies']='Aziende preferite';
 labels['application-profile']='Profilo candidatura';
+labels.spotlight='Spotlight';
 Object.assign(labels,{today:'Oggi',saved:'Offerte',tracker:'Candidature',documents:'CV'});
 const stages = {planned:'Da valutare',interested:'Mi interessa',drafted:'Bozza non inviata',applied:'Inviata',interview:'Colloquio',offer:'Offerta',hired:'Assunto',rejected:'Esito negativo',withdrawn:'Ritirata',no_response:'Chiusa: nessuna risposta',offer_declined:'Offerta rifiutata'};
 const applicationStages = ['applied','interview','offer','hired','rejected','withdrawn','no_response','offer_declined'];
@@ -464,7 +465,7 @@ function renderMetrics(){
   const d=model.data,a=d.audit;
   $('count-saved').textContent=a.saved_jobs;$('count-jobs').textContent=a.all_jobs;$('count-companies').textContent=a.companies;$('count-documents').textContent=(model.data.base_cvs||[]).length;
   $('count-agent').textContent=model.agentRows.length;
-  $('count-favorite-companies').textContent=favoriteCompaniesNew()||'';
+  $('count-favorite-companies').textContent=favoriteCompaniesNew()||'';$('count-spotlight').textContent=spotlightOffers().length||'';
   const applications=applicationRows();$('count-tracker').textContent=applications.filter(r=>tracked(r)).length;
   const reviewed=[...d.jobs,...d.companies].filter(j=>j.review).length;$('count-reviews').textContent=reviewed;$('count-linkedin-cv').textContent=linkedinCvOpen()||'';
   $('metric-total').textContent=a.complete_jobs;$('metric-cvs').textContent=d.documents.filter(x=>x.ready).length;
@@ -521,12 +522,13 @@ function render(){
   $('expand-work').hidden=model.view!=='connections';
   $('agent-panel').hidden=model.view!=='agent';
   const favoriteCompanies=model.view==='favorite-companies';$('favorite-companies-panel').hidden=!favoriteCompanies;
+  const spotlight=model.view==='spotlight';$('spotlight-panel').hidden=!spotlight;
   const extra=['connections','integrations','intelligence','notifications','application-profile'].includes(model.view);$('application-profile-panel').hidden=model.view!=='application-profile';$('notifications-panel').hidden=model.view!=='notifications';$('connections-panel').hidden=model.view!=='connections';$('integrations-panel').hidden=model.view!=='integrations';$('intelligence-panel').hidden=model.view!=='intelligence';
   // Since 4 Nov 2026 the tracker is the colour-coded sheet; the old 'sheet' view is an alias.
   const sheet=model.view==='sheet'||model.view==='tracker';$('sheet-panel').hidden=!sheet;
   const parma=model.view==='parma-research'||sheet,impact=model.view==='impact',newsletter=model.view==='newsletter',tracker=false,linkedin=model.view==='linkedin-profile'||model.view==='linkedin-cv',linkedinCv=model.view==='linkedin-cv',portfolioReview=model.view==='portfolio-review';$('parma-research-panel').hidden=!parma||sheet;$('impact-panel').hidden=!impact;$('newsletter-panel').hidden=!newsletter;$('linkedin-profile-panel').hidden=!linkedin||linkedinCv;$('linkedin-cv-panel').hidden=!linkedinCv;$('portfolio-review-panel').hidden=!portfolioReview;
-  for(const selector of ['.metrics','.toolbar','.search','.filter-drawer','.table-wrap','.pagination','#results-status','#empty'])document.querySelector(selector).hidden=today||parma||impact||newsletter||linkedin||portfolioReview||extra||favoriteCompanies;
-  document.querySelector('.metrics').hidden=today||model.view==='documents'||parma||impact||newsletter||linkedin||portfolioReview||extra||favoriteCompanies||tracker;
+  for(const selector of ['.metrics','.toolbar','.search','.filter-drawer','.table-wrap','.pagination','#results-status','#empty'])document.querySelector(selector).hidden=today||parma||impact||newsletter||linkedin||portfolioReview||extra||favoriteCompanies||spotlight;
+  document.querySelector('.metrics').hidden=today||model.view==='documents'||parma||impact||newsletter||linkedin||portfolioReview||extra||favoriteCompanies||spotlight||tracker;
   $('status').hidden=tracker;$('tracker-stage').hidden=!tracker;
   document.querySelector('table').classList.toggle('tracker-table',tracker);
   const headings=document.querySelectorAll('thead th');headings[2].textContent=tracker?'Stato': 'Sede';headings[3].textContent=tracker?'Invio / Follow-up':'Documenti';headings[4].textContent=tracker?'Canale / CV / Esito':'Revisione';
@@ -547,6 +549,7 @@ function render(){
   if(impact){renderImpact();return;}
   if(newsletter){renderNewsletter();return;}
   if(favoriteCompanies){$('view-subtitle').textContent='Fonti ufficiali · area di Parma · affinità con i CV base approvati';renderFavoriteCompanies();return;}
+  if(spotlight){$('view-subtitle').textContent='Offerte con analisi dettagliata · affinità di Career Desk e copertura dei requisiti';renderSpotlight();return;}
   if(linkedinCv){renderLinkedInCv();return;}
   if(linkedin){renderLinkedInProfile();return;}
   if(portfolioReview){renderLinkedInProfile('portfolio');return;}
@@ -669,6 +672,64 @@ function todayCandidates(){
   }
   return candidates.sort((a,b)=>b.score-a.score).filter(item=>{const key=applicationIdentity({...item.row,job_id:null,link:item.url||item.row.link});if(seen.has(key))return false;seen.add(key);return true;}).slice(0,5);
 }
+// Spotlight, 20 Dec 2026: postings with a detailed analysis. Read-only: no tracker changes, no requests.
+const spotlightLevels=[['guidato','Ho guidato'],['applicato','Ho applicato'],['conosco','Conosco'],['gap','Gap']];
+function spotlightOffers(){return (model.data?.spotlight?.offers||[]).filter(offer=>offer&&offer.id&&offer.title);}
+function spotlightNext(offer){const today=todayISO();return (offer.next_actions||[]).find(action=>action.date>=today)||null;}
+function spotlightDay(value){const d=new Date(value+'T12:00:00');return value&&!isNaN(d)?d.toLocaleDateString('it-IT',{weekday:'short',day:'numeric',month:'short'}):'';}
+function spotlightDesk(offer){
+  const ref=offer.career_desk;if(!ref)return null;
+  if(ref.kind==='job'){const row=(model.data.jobs||[]).find(r=>r.id===ref.row_id);if(!row)return null;return {row,score:alignmentScore(row),cv:suggestedCV(row)?.label||'',source:'Offerte'};}
+  if(ref.kind==='favorite'){
+    const code=key=>(model.data.favorite_companies?.cv_options||[]).find(cv=>String(cv.key)===String(key))?.code||'';
+    for(const company of model.data.favorite_companies?.companies||[]){const posting=(company.postings||[]).find(p=>p.id===ref.posting_id);if(!posting)continue;const score=favoriteScore(posting);return {score:score?score.score:null,verdict:score?favoriteVerdicts[score.verdict]:'',cv:score?[code(score.cv_key),score.alt_cv_key?'alternativa '+code(score.alt_cv_key):''].filter(Boolean).join(' · '):'',source:'Aziende preferite'};}
+  }
+  return null;
+}
+function renderSpotlight(){
+  const root=$('spotlight-panel'),data=model.data.spotlight,offers=spotlightOffers();root.replaceChildren();
+  if(!offers.length){root.append(node('p','Nessuna offerta in Spotlight. Un annuncio entra qui quando gli prepariamo un’analisi dettagliata.','linkedin-empty'));return;}
+  const intro=node('div',undefined,'favorite-company-intro');
+  intro.append(node('p','Offerte con un’analisi dettagliata. I valori sono due: l’affinità calcolata da Career Desk e la copertura dei requisiti ricavata dall’analisi.','muted'),node('p',"Il valore su 5 è lo stesso punteggio in un'altra scala: è una stima, non una previsione.",'muted'));
+  if(data.updated_at)intro.append(node('p','Aggiornato '+spotlightDay(data.updated_at),'muted'));root.append(intro);
+  const list=(parent,items,tag='ul')=>{if(!items?.length)return;const el=node(tag);for(const item of items)el.append(node('li',item));parent.append(el);};
+  const sorted=[...offers].sort((a,b)=>String(spotlightNext(a)?.date||'9999').localeCompare(String(spotlightNext(b)?.date||'9999')));
+  for(const offer of sorted){
+    const card=node('article',undefined,'linkedin-item spotlight-offer'),heading=node('div',undefined,'linkedin-item-heading'),badges=node('div',undefined,'linkedin-cv-badges'),desk=spotlightDesk(offer),coverage=offer.coverage,next=spotlightNext(offer),scored=desk&&desk.score!==null;
+    heading.append(node('h3',offer.company+' · '+offer.title),badges);card.append(heading);
+    badges.append(node('span',scored?`Affinità Career Desk ${desk.score}/100 · ${scoreOutOfFive(desk.score)}/5`:'Affinità Career Desk: non disponibile','badge '+(scored?'ready':'')));
+    if(coverage)badges.append(node('span',`Copertura requisiti ${coverage.percent}/100 · ${scoreOutOfFive(coverage.percent)}/5`,'badge'));
+    if(offer.blocker)badges.append(node('span','Bloccante sulla carta','badge warn'));
+    const place=[offer.location,offer.salary].filter(Boolean).join(' · ');if(place)card.append(node('p',place,'favorite-company-cv'));
+    if(offer.posting_status)card.append(node('p',offer.posting_status,'muted'));
+    card.append(node('p',desk?['In Career Desk: '+desk.source,desk.verdict,desk.cv?'CV: '+desk.cv:''].filter(Boolean).join(' · '):'Questa offerta non è ancora nel catalogo di Career Desk: salvala sulla piattaforma e l’affinità comparirà al prossimo aggiornamento.','muted'));
+    const codes=[offer.cv_codes?.recommended,offer.cv_codes?.alternative?'alternativa '+offer.cv_codes.alternative:''].filter(Boolean).join(' · ');if(codes)card.append(node('p','CV base secondo l’analisi: '+codes,'muted'));
+    if(coverage){
+      const bar=node('div',undefined,'spotlight-bar');bar.setAttribute('aria-hidden','true');
+      for(const [key]of spotlightLevels){const part=node('span',undefined,'spotlight-'+key);part.style.width=(100*(coverage.levels?.[key]||0)/coverage.requirements)+'%';bar.append(part);}
+      card.append(bar,node('p',spotlightLevels.map(([key,label])=>label+' '+(coverage.levels?.[key]||0)).join(' · ')+' · su '+coverage.requirements+' requisiti','spotlight-legend'));
+    }
+    if(offer.blocker)card.append(node('p','Bloccante sulla carta: '+offer.blocker,'notice'));
+    if(next){const line=node('p',undefined,'spotlight-next');line.append(node('strong','Prossima azione, '+spotlightDay(next.date)+': '),document.createTextNode(next.text));card.append(line);}
+    if(offer.status_note||offer.rehearsal)card.append(node('p',[offer.status_note,offer.rehearsal].filter(Boolean).join(' '),'muted'));
+    const fit=node('details');fit.append(node('summary',`Punti forti e gap (${(offer.gaps||[]).length})`));
+    if(offer.strengths?.length){fit.append(node('p','Punti forti'));list(fit,offer.strengths);}
+    if(offer.gaps?.length){fit.append(node('p','Gap'));list(fit,offer.gaps.map(gap=>gap.weight?gap.text+' — peso: '+gap.weight:gap.text));}
+    if(offer.to_confirm?.length){fit.append(node('p','Da confermare'));list(fit,offer.to_confirm);}
+    card.append(fit);
+    const plan=node('details');plan.append(node('summary','Selezione e prossime azioni'));
+    if(offer.selection_steps?.length){list(plan,offer.selection_steps,'ol');if(offer.selection_note)plan.append(node('p',offer.selection_note,'muted'));}
+    list(plan,(offer.next_actions||[]).map(action=>spotlightDay(action.date)+': '+action.text));card.append(plan);
+    const links=node('div',undefined,'spotlight-links');
+    if(offer.kb_url)links.append(safeLink(offer.kb_url,'Apri la Knowledge Base'));
+    if(offer.posting_url)links.append(safeLink(offer.posting_url,'Apri l’annuncio'));
+    if(desk?.row)links.append(button('Apri in Career Desk',null,()=>showDetail(desk.row)));
+    card.append(links);
+    if(offer.analysed_on)card.append(node('p','Analisi del '+spotlightDay(offer.analysed_on),'muted'));
+    root.append(card);
+  }
+  icons();
+}
 function renderToday(){
   const root=$('today-panel');root.replaceChildren();
   const part=title=>{const section=node('section',undefined,'today-section');section.append(node('h2',title));root.append(section);return section;};
@@ -688,6 +749,7 @@ function renderToday(){
   const tasks=part('Da fare');
   for(const item of todo.sort((a,b)=>a.priority-b.priority||a.at.localeCompare(b.at)).slice(0,6)){const row=node('div',undefined,'compact-row');row.append(node('span',item.text),button('Apri',null,item.open));tasks.append(row);}
   if(!todo.length)tasks.append(node('p','Niente da fare oggi.','muted'));
+  const spotlight=spotlightOffers();if(spotlight.length){const section=part('Spotlight');for(const offer of spotlight){const desk=spotlightDesk(offer),next=spotlightNext(offer),row=node('div',undefined,'compact-row');row.append(node('span',offer.company+' · '+offer.title+(next?' — '+spotlightDay(next.date)+': '+next.text:'')),node('span',desk&&desk.score!==null?`${desk.score}/100 · ${scoreOutOfFive(desk.score)}/5`:offer.coverage?`copertura ${offer.coverage.percent}/100 · ${scoreOutOfFive(offer.coverage.percent)}/5`:'in analisi','badge'));section.append(row);}section.append(button('Apri Spotlight',null,()=>goToView('spotlight')));}
   const fresh=todayFavoritePostings().filter(p=>p.is_new&&favoriteScore(p)?.verdict!=='sconsigliata').sort((a,b)=>(favoriteScore(b)?.score??-1)-(favoriteScore(a)?.score??-1)).slice(0,5);
   if(fresh.length){const section=part('Nuove dalle aziende preferite');for(const posting of fresh){const score=favoriteScore(posting),row=node('div',undefined,'compact-row');row.append(node('span',posting.company+' · '+posting.title),node('span',score?`${score.score}/100 · ${scoreOutOfFive(score.score)}/5`:'Analisi in attesa','badge'),safeLink(posting.url,'Apri'));appendFavoritePostingHints(row,posting);section.append(row);}section.append(button('Vedi tutte',null,()=>goToView('favorite-companies')));}
   const candidates=todayCandidates();if(candidates.length){const section=part('Migliori da valutare');for(const item of candidates){const row=node('div',undefined,'compact-row');row.append(node('span',item.company+' · '+item.title),node('span',`${item.score}/100 · ${scoreOutOfFive(item.score)}/5`,'badge'),node('span','CV: '+item.cv,'muted'),item.official?safeLink(item.url,'Apri'):button('Apri',null,()=>showDetail(item.row)));if(item.official)appendFavoritePostingHints(row,item.row);section.append(row);}}

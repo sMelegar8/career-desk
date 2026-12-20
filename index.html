@@ -9,7 +9,7 @@
   <title>Career Desk</title>
   <link rel="icon" href="icon.png">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="stylesheet" href="style.css?v=4e1584a16d1202c0">
+  <link rel="stylesheet" href="style.css?v=ad94c384a2cb6422">
   <script src="lucide.min.js?v=3411692820cb8d47" defer></script>
   <script src="agent_saved.js?v=af28be443c2c794f" defer></script>
   <script src="matching.js?v=06041d3de6fe5541" defer></script>
@@ -19,7 +19,7 @@
   <script src="application_mail.js?v=246fa3de7e5523f8" defer></script>
   <script src="career_actions.js?v=e988b039bf603265" defer></script>
   <script src="application_sheet.js?v=0a0ad29fb4110b33" defer></script>
-  <script src="app.js?v=6caefb195d26721f" defer></script>
+  <script src="app.js?v=0cea37376ea04cb3" defer></script>
 </head>
 <body>
   <section id="login" class="access">
@@ -39,7 +39,7 @@
 <button data-view="saved"><i data-lucide="bookmark"></i> Offerte <span id="count-saved"></span></button>
 <button data-view="favorite-companies"><i data-lucide="building-2"></i> Aziende preferite <span id="count-favorite-companies"></span></button>
 <button data-view="tracker"><i data-lucide="list-checks"></i> Candidature <span id="count-tracker">0</span></button>
-<button data-view="documents"><i data-lucide="files"></i> CV <span id="count-documents"></span></button></div><button id="navigation-toggle" type="button" aria-controls="navigation-more" aria-expanded="false"><i data-lucide="menu"></i> Altro <span id="count-more" hidden></span></button><div id="navigation-more" hidden><section class="nav-group"><h2>Annunci e contatti</h2><button data-view="notifications"><i data-lucide="bell"></i> Notifiche <span id="count-notifications">0</span></button><button data-view="jobs"><i data-lucide="briefcase-business"></i> Tutti gli annunci <span id="count-jobs"></span></button><button data-view="agent"><i data-lucide="sparkles"></i> Salvati da AI Job Agent <span id="count-agent">0</span></button><button data-view="companies"><i data-lucide="building-2"></i> Aziende e recruiter <span id="count-companies"></span></button><button data-view="parma-research"><i data-lucide="map-pin"></i> Parma · ottobre 2026</button></section>
+<button data-view="documents"><i data-lucide="files"></i> CV <span id="count-documents"></span></button></div><button id="navigation-toggle" type="button" aria-controls="navigation-more" aria-expanded="false"><i data-lucide="menu"></i> Altro <span id="count-more" hidden></span></button><div id="navigation-more" hidden><section class="nav-group"><h2>Annunci e contatti</h2><button data-view="spotlight"><i data-lucide="telescope"></i> Spotlight <span id="count-spotlight"></span></button><button data-view="notifications"><i data-lucide="bell"></i> Notifiche <span id="count-notifications">0</span></button><button data-view="jobs"><i data-lucide="briefcase-business"></i> Tutti gli annunci <span id="count-jobs"></span></button><button data-view="agent"><i data-lucide="sparkles"></i> Salvati da AI Job Agent <span id="count-agent">0</span></button><button data-view="companies"><i data-lucide="building-2"></i> Aziende e recruiter <span id="count-companies"></span></button><button data-view="parma-research"><i data-lucide="map-pin"></i> Parma · ottobre 2026</button></section>
 <section class="nav-group"><h2>Profilo e documenti</h2><button data-view="application-profile"><i data-lucide="clipboard-list"></i> Profilo candidatura</button><button data-view="reviews"><i data-lucide="scan-text"></i> Revisioni ATS <span id="count-reviews"></span></button><button data-view="impact"><i data-lucide="clipboard-list"></i> Impatto CV <span id="count-impact"></span></button><button data-view="linkedin-profile"><i data-lucide="linkedin"></i> Profilo LinkedIn</button><button data-view="linkedin-cv"><i data-lucide="file-diff"></i> LinkedIn da sistemare <span id="count-linkedin-cv"></span></button><button data-view="portfolio-review"><i data-lucide="briefcase"></i> Revisione portfolio</button></section>
 <section class="nav-group"><h2>Strumenti e impostazioni</h2><button data-view="newsletter"><i data-lucide="newspaper"></i> Newsletter / Brief</button><button data-view="intelligence"><i data-lucide="chart-no-axes-combined"></i> Job Intelligence</button><button data-view="integrations"><i data-lucide="plug"></i> Integrazioni</button><button data-view="connections"><i data-lucide="settings"></i> Connessioni e configurazione</button></section></div></nav></aside>
       <main><div class="page-heading"><div><h1 id="view-title">Oggi</h1><p id="view-subtitle"></p></div><span id="updated" class="muted"></span></div>
@@ -65,6 +65,7 @@
         <section id="linkedin-profile-panel" hidden aria-label="Revisione del profilo LinkedIn"></section>
         <section id="linkedin-cv-panel" hidden aria-label="LinkedIn: da integrare o correggere"></section>
         <section id="favorite-companies-panel" hidden aria-label="Aziende preferite: posizioni a Parma"></section>
+        <section id="spotlight-panel" hidden aria-label="Spotlight: offerte con analisi dettagliata"></section>
         <section id="portfolio-review-panel" hidden aria-label="Revisione del portfolio"></section>
         <section id="newsletter-panel" hidden aria-label="Editor Newsletter e Brief">
           <p id="newsletter-mode" class="notice"></p>
