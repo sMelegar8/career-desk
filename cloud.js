@@ -83,14 +83,16 @@ const CareerCloud=(()=>{
       const value=await status(),result=value.results?.[id];
       if(result){await load();if(result.status!=='done')throw new Error(result.error||'Configurazione non completata.');return result.result;}
     }
-    throw new Error('Richiesta salvata e in coda su GitHub. Ricarica lo stato tra poco; non occorre reinserire le credenziali.');
+    throw Object.assign(new Error('Richiesta salvata e in coda su GitHub. Ricarica lo stato tra poco; non occorre reinserire le credenziali.'),{queued:true});
   }
   // Fire-and-forget variant for reminder plans: the worker picks the file up at its next cycle (every 30 minutes),
   // or at once when `dispatch` is set. No polling: the caller does not wait for the result.
   async function queue(route,body,dispatch=false){
     if(route!=='push')throw new Error('Operazione non disponibile.');
     const id=crypto.randomUUID(),envelope=await encryptedRequest(route,body,id);
-    await api('/contents/data/career_cloud_requests/'+id+'.json',{method:'PUT',keepalive:true,body:JSON.stringify({branch:'main',message:'Queue encrypted Career Desk reminders [skip ci]',content:base64(encode(JSON.stringify(envelope)))})});
+    // keepalive lets a small upload finish while the app goes to the background, but browsers refuse it above 64 KiB.
+    const payload=JSON.stringify({branch:'main',message:'Queue encrypted Career Desk reminders [skip ci]',content:base64(encode(JSON.stringify(envelope)))});
+    await api('/contents/data/career_cloud_requests/'+id+'.json',{method:'PUT',keepalive:payload.length<48000,body:payload});
     if(dispatch)try{await api('/actions/workflows/connections.yml/dispatches',{method:'POST',body:JSON.stringify({ref:'main'})});}catch{}
     return id;
   }
@@ -118,7 +120,7 @@ const CareerCloud=(()=>{
   if(typeof BroadcastChannel!=='undefined'){const channel=new BroadcastChannel('career-desk-oauth');channel.onmessage=event=>callback(event.data);}
   function renderAccess(root){
     const section=node('section',undefined,'detail-section');section.append(node('h2','GitHub · accesso dal cellulare'));
-    if(token){section.append(node('p','Collegato al repository privato. Le operazioni vengono eseguite su GitHub Actions, anche con il PC spento.'),button('Scollega questa sessione GitHub',null,()=>{lock();connectionsData=null;renderConnections();}));root.append(section);return;}
+    if(token){section.append(node('p','Collegato al repository privato. Le operazioni vengono eseguite su GitHub Actions, anche con il PC spento.'),button('Scollega GitHub',null,async()=>{await CareerDevice.disconnect();lock();connectionsData=null;renderConnections();}));root.append(section);return;}
     section.append(node('p','Inserisci un token GitHub limitato al repository Auto-LinkdIn-v2.0, con Contents e Actions in lettura/scrittura. Il token resta soltanto in memoria fino al blocco della dashboard; se hai scelto «Resta sbloccato su questo telefono» viene ricordato cifrato sul dispositivo, finché non premi Blocca.'));
     section.append(safeLink('https://github.com/settings/personal-access-tokens/new','Crea token GitHub'));
     const form=node('form'),label=node('label','Token GitHub'),input=node('input');input.type='password';input.autocomplete='off';input.required=true;input.setAttribute('aria-label','Token GitHub cloud');label.append(input);form.append(label);const submit=node('button','Collega GitHub e configura online','primary');submit.type='submit';form.append(submit);const message=node('p');message.setAttribute('role','status');
