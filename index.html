@@ -9,17 +9,19 @@
   <title>Career Desk</title>
   <link rel="icon" href="icon.png">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="stylesheet" href="style.css?v=ad94c384a2cb6422">
+  <link rel="stylesheet" href="style.css?v=22404fe95ac93168">
   <script src="lucide.min.js?v=3411692820cb8d47" defer></script>
   <script src="agent_saved.js?v=af28be443c2c794f" defer></script>
   <script src="matching.js?v=06041d3de6fe5541" defer></script>
   <script src="integrations.js?v=f2fefe82ed669b92" defer></script>
-  <script src="cloud.js?v=69ea66868c4f58e5" defer></script>
+  <script src="cloud.js?v=482af1850ac4b6c7" defer></script>
   <script src="connections.js?v=6a99c0501e8b73ea" defer></script>
   <script src="application_mail.js?v=246fa3de7e5523f8" defer></script>
   <script src="career_actions.js?v=e988b039bf603265" defer></script>
+  <script src="device.js" defer></script>
+  <script src="reminders.js" defer></script>
   <script src="application_sheet.js?v=0a0ad29fb4110b33" defer></script>
-  <script src="app.js?v=0cea37376ea04cb3" defer></script>
+  <script src="app.js?v=964f0549ff0120c4" defer></script>
 </head>
 <body>
   <section id="login" class="access">
@@ -27,6 +29,7 @@
     <h1>Career Desk</h1>
     <p>Spazio candidature privato</p>
     <form id="unlock-form"><label for="password">Password dashboard</label><input id="password" type="password" autocomplete="current-password" required>
+      <label class="remember-device"><input id="remember-device" type="checkbox"> Resta sbloccato su questo telefono</label>
       <button class="primary" type="submit"><i data-lucide="lock-keyhole"></i> Accedi</button></form>
     <p id="login-error" role="alert"></p>
   </section>

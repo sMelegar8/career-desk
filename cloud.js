@@ -72,7 +72,7 @@ const CareerCloud=(()=>{
     return {version:1,key_id:settings.key_id,wrapped_key:base64(new Uint8Array(wrapped)),iv:base64(iv),data:base64(new Uint8Array(ciphertext))};
   }
   async function request(route,body){
-    if(!['connections','job-integrations','job-import','job-sync','job-feedback','newsletter-config','application-mail','career-request'].includes(route))throw new Error('Questa operazione richiede il programma sul PC.');
+    if(!['connections','job-integrations','job-import','job-sync','job-feedback','newsletter-config','application-mail','career-request','push'].includes(route))throw new Error('Questa operazione richiede il programma sul PC.');
     if(body===undefined){await load();return route==='connections'?lastStatus.connections:route==='job-integrations'?lastStatus.integrations:route==='newsletter-config'?lastStatus.newsletter:route==='application-mail'?lastStatus.application_mail||{version:1,jobs:[],state:{version:2,rows:{}},notifications:[]}:{};}
     const current=epoch,id=crypto.randomUUID(),envelope=await encryptedRequest(route,body,id);
     await api('/contents/data/career_cloud_requests/'+id+'.json',{method:'PUT',body:JSON.stringify({branch:'main',message:'Queue encrypted Career Desk configuration [skip ci]',content:base64(encode(JSON.stringify(envelope)))})});
@@ -84,6 +84,19 @@ const CareerCloud=(()=>{
       if(result){await load();if(result.status!=='done')throw new Error(result.error||'Configurazione non completata.');return result.result;}
     }
     throw new Error('Richiesta salvata e in coda su GitHub. Ricarica lo stato tra poco; non occorre reinserire le credenziali.');
+  }
+  // Fire-and-forget variant for reminder plans: the worker picks the file up at its next cycle (every 30 minutes),
+  // or at once when `dispatch` is set. No polling: the caller does not wait for the result.
+  async function queue(route,body,dispatch=false){
+    if(route!=='push')throw new Error('Operazione non disponibile.');
+    const id=crypto.randomUUID(),envelope=await encryptedRequest(route,body,id);
+    await api('/contents/data/career_cloud_requests/'+id+'.json',{method:'PUT',keepalive:true,body:JSON.stringify({branch:'main',message:'Queue encrypted Career Desk reminders [skip ci]',content:base64(encode(JSON.stringify(envelope)))})});
+    if(dispatch)try{await api('/actions/workflows/connections.yml/dispatches',{method:'POST',body:JSON.stringify({ref:'main'})});}catch{}
+    return id;
+  }
+  async function connect(value){
+    try{await configuration();token=value;const metadata=await api('');if(metadata.private!==true||metadata.full_name.toLowerCase()!==repository.toLowerCase()||!metadata.permissions?.push)throw new Error('Serve accesso in scrittura al repository privato Career Desk.');await api('/actions/workflows/connections.yml');connectionsData=await load();connectionsDirty=false;}
+    catch(error){lock();throw error;}
   }
   function authorize(url,message){
     const target=new URL(url);if(!['accounts.google.com','login.microsoftonline.com'].includes(target.hostname)||target.protocol!=='https:'||!target.searchParams.get('state'))throw new Error('Indirizzo di accesso non valido.');
@@ -106,12 +119,12 @@ const CareerCloud=(()=>{
   function renderAccess(root){
     const section=node('section',undefined,'detail-section');section.append(node('h2','GitHub · accesso dal cellulare'));
     if(token){section.append(node('p','Collegato al repository privato. Le operazioni vengono eseguite su GitHub Actions, anche con il PC spento.'),button('Scollega questa sessione GitHub',null,()=>{lock();connectionsData=null;renderConnections();}));root.append(section);return;}
-    section.append(node('p','Inserisci un token GitHub limitato al repository Auto-LinkdIn-v2.0, con Contents e Actions in lettura/scrittura. Il token resta soltanto in memoria fino al blocco della dashboard.'));
+    section.append(node('p','Inserisci un token GitHub limitato al repository Auto-LinkdIn-v2.0, con Contents e Actions in lettura/scrittura. Il token resta soltanto in memoria fino al blocco della dashboard; se hai scelto «Resta sbloccato su questo telefono» viene ricordato cifrato sul dispositivo, finché non premi Blocca.'));
     section.append(safeLink('https://github.com/settings/personal-access-tokens/new','Crea token GitHub'));
     const form=node('form'),label=node('label','Token GitHub'),input=node('input');input.type='password';input.autocomplete='off';input.required=true;input.setAttribute('aria-label','Token GitHub cloud');label.append(input);form.append(label);const submit=node('button','Collega GitHub e configura online','primary');submit.type='submit';form.append(submit);const message=node('p');message.setAttribute('role','status');
-    form.onsubmit=async event=>{event.preventDefault();const value=input.value.trim();input.value='';submit.disabled=true;message.textContent='Verifica accesso GitHub…';try{await configuration();token=value;const metadata=await api('');if(metadata.private!==true||metadata.full_name.toLowerCase()!==repository.toLowerCase()||!metadata.permissions?.push)throw new Error('Serve accesso in scrittura al repository privato Career Desk.');await api('/actions/workflows/connections.yml');connectionsData=await load();connectionsDirty=false;render();}catch(error){lock();message.textContent=error.message;}finally{submit.disabled=false;}};
+    form.onsubmit=async event=>{event.preventDefault();const value=input.value.trim();input.value='';submit.disabled=true;message.textContent='Verifica accesso GitHub…';try{await CareerDevice.connectGitHub(value);render();}catch(error){message.textContent=error.message;}finally{submit.disabled=false;}};
     section.append(form,message);root.append(section);
   }
   function lock(){token='';epoch++;lastStatus=null;statusEtag='';oauthStates.clear();}
-  return {get connected(){return !!token;},load,request,authorize,authorizeDevice,renderAccess,lock};
+  return {get connected(){return !!token;},get push(){return lastStatus?.push||null;},load,request,queue,connect,authorize,authorizeDevice,renderAccess,lock};
 })();
