@@ -333,7 +333,7 @@ function renderFavoriteCompanies(){
     const watch=(data.companies||[]).flatMap(company=>(company.postings||[]).filter(p=>p.active!==false&&good(p)&&(!favoriteCompanyFilters.onlyNew||p.is_new)).map(p=>({...p,company_name:company.name}))).sort(sort).slice(0,10);
     const strip=node('section',undefined,'favorite-watch');strip.append(node('h2','Da guardare'));
     if(!watch.length)strip.append(node('p','Nessuna posizione da guardare con questi filtri.','muted'));
-    for(const posting of watch){const row=node('div',undefined,'compact-row');row.append(node('span',posting.company_name+' · '+posting.title),node('span',`${favoriteScore(posting).score}/100 · ${scoreOutOfFive(favoriteScore(posting).score)}/5`,'badge'),safeLink(posting.url,'Apri'));appendFavoritePostingHints(row,posting);strip.append(row);}body.append(strip);
+    for(const posting of watch){const row=node('div',undefined,'compact-row'),points=node('span',`${favoriteScore(posting).score}/100 · ${scoreOutOfFive(favoriteScore(posting).score)}/5`,'badge score-pill band-'+DeskUI.band(favoriteScore(posting).score));points.title=DeskUI.SCORE_SOURCE.favorite;row.append(node('span',posting.company_name+' · '+posting.title),points,safeLink(posting.url,'Apri'));appendFavoritePostingHints(row,posting);strip.append(row);}body.append(strip);
     for(const company of data.companies||[]){
       const section=node('details',undefined,'linkedin-section favorite-company'),postings=(company.postings||[]).filter(p=>p.active!==false),look=postings.filter(good).length,fresh=postings.filter(p=>p.is_new).length;
       section.open=look>0||fresh>0;const header=node('summary');header.append(node('strong',`${company.name} · ${postings.length} posizioni · ${look} da guardare · ${fresh} nuove`));
@@ -346,14 +346,16 @@ function renderFavoriteCompanies(){
       for(const posting of visible){
         const card=node('article',undefined,'linkedin-item favorite-company-posting'),heading=node('div',undefined,'linkedin-item-heading'),title=node('h3'),link=safeLink(posting.url,posting.title),badges=node('div',undefined,'linkedin-cv-badges'),score=favoriteScore(posting);
         const row=posting.job_id?{...posting,id:'job:'+posting.job_id,kind:'job',job_id:posting.job_id,link:posting.url,complete:true,career_documents:posting.career_documents||{artifacts:[]}}:null;
-        if(row){heading.append(favoriteButton(row,draw));CareerActions.autoApplyButton(card,row);}
+        if(row)heading.append(favoriteButton(row,draw));
         if(typeof CareerReminders!=='undefined'&&(posting.job_id||posting.id))heading.append(CareerReminders.bell({...posting,company:company.name,id:posting.job_id?'job:'+posting.job_id:posting.id,kind:'job',link:posting.url},draw));
         link.className='favorite-company-title';title.append(link);heading.append(title,badges);card.append(heading);
-        badges.append(node('span',score?`${score.score}/100 · ${scoreOutOfFive(score.score)}/5 · ${favoriteVerdicts[score.verdict]}`:'Analisi in attesa','badge '+(score?.verdict==='consigliata'?'ready':score?.verdict==='da_valutare'?'warn':'')));
+        if(score){const points=node('span',`${score.score}/100 · ${scoreOutOfFive(score.score)}/5`,'badge score-pill band-'+DeskUI.band(score.score));points.title=DeskUI.SCORE_SOURCE.favorite;badges.append(points,node('span',favoriteVerdicts[score.verdict],'badge '+(score.verdict==='consigliata'?'ready':score.verdict==='da_valutare'?'warn':'')));}
+        else badges.append(node('span','Analisi in attesa','badge'));
         if(posting.is_new)badges.append(node('span','Nuova','badge ready'));
         appendFavoritePostingHints(badges,posting);
         card.append(node('p',[posting.location,posting.posted_at?'Pubblicata il '+date(posting.posted_at):'',(score?'CV: ':'CV suggerito (provvisorio): ')+cvLabel(score?.cv_key||posting.provisional_cv_key)].filter(Boolean).join(' · '),'favorite-company-cv'));
         if(score?.verdict!=='sconsigliata'&&score?.summary_it)card.append(node('p',score.summary_it,'favorite-company-summary'));
+        if(row)CareerActions.autoApplyButton(card,row);
         const details=node('details',undefined,'favorite-company-gaps');details.append(node('summary',`Dettagli e lacune (${(score?.gaps||[]).length})`));
         if(score){
           if(score.verdict==='sconsigliata'&&score.summary_it)details.append(node('p',score.summary_it));
@@ -501,7 +503,15 @@ function compareRows(a,b,order){
   return result||String(a.id||'').localeCompare(String(b.id||''),'it');
 }
 function alignmentTier(row){return applicationState(row).matched_cv_id?'cv_comparison':row.fit?.application_tier;}
-function visibleRows(){const q=$('search').value.toLocaleLowerCase('it'),area=$('area').value,status=$('status').value,distance=$('distance').value,minScore=$('fit-min').value,tier=$('fit-tier').value;return allRows().filter(r=>{
+// Postings confirmed closed are hidden by default ("Annunci" filter); this counts them for the "mostra" hint.
+// The same goes for the applications already sent, which "Non inviati" (on by default in Offerte) leaves out.
+let closedHidden=0,sentHidden=0;
+// Rows ticked "Inviata" in this visit stay listed until the view changes: the date button and the way back
+// (untick) must not vanish with the tick. In memory only.
+const justSent=new Set();
+// Company-and-title keys of the applications already sent, refreshed by each list render (see listRow).
+let sentKeys=new Set();
+function visibleRows(){const q=$('search').value.toLocaleLowerCase('it'),area=$('area').value,status=$('status').value,distance=$('distance').value,minScore=$('fit-min').value,tier=$('fit-tier').value,live=$('live-filter').value,age=Number($('age-filter').value)||0;closedHidden=0;sentHidden=0;return allRows().filter(r=>{
   const score=alignmentScore(r);
   if(!integrationFilter(r))return false;
   if(minScore!==''&&(score===null||score<Number(minScore)))return false;
@@ -512,104 +522,207 @@ function visibleRows(){const q=$('search').value.toLocaleLowerCase('it'),area=$(
   if(area&&!`${r.location||r.place||''} ${r.g||''}`.toLowerCase().includes(area))return false;
   const checked=!!state.checked;
   if(model.view==='tracker'){const stage=$('tracker-stage').value;return !stage||(stage==='sent'?checked:stage==='due'?isFollowUpDue(r):stage==='stale'?CareerActions.quietSummary(state).stale:applicationStage(r)===stage);}
-  return !(status==='favorite'&&state.favorite!==true||status==='sent'&&!checked||status==='unsent'&&checked||status==='ready'&&!(state.matched_cv_id?getDoc(r)?.ready:r.cv_ready)||status==='complete'&&!r.complete||status==='incomplete'&&(r.complete||r.kind!=='job'));
+  if(status==='favorite'&&state.favorite!==true||status==='sent'&&!checked||status==='ready'&&!(state.matched_cv_id?getDoc(r)?.ready:r.cv_ready)||status==='complete'&&!r.complete||status==='incomplete'&&(r.complete||r.kind!=='job'))return false;
+  // Recency: a posting first seen within the chosen number of days (same date as the "Più recenti" order).
+  if(age&&r.kind==='job'){const seen=Date.parse(r.first_seen_at||r.first_seen||r.captured_at||r.posted_at||'');if(!Number.isFinite(seen)||Date.now()-seen>age*864e5)return false;}
+  // A closed posting stays listed when the application was sent: it is part of the history.
+  // Asking for the expired ones ("Ciclo di vita") is asking for closed postings.
+  if(live&&live!=='all'&&r.kind==='job'&&!DeskUI.passesLive(DeskUI.liveness(r).state,live)&&!(live==='active'&&(isApplied(r)||$('job-lifecycle').value==='expired'))){if(live==='active')closedHidden++;return false;}
+  // Last test, so that the hint counts only the applications this filter alone leaves out.
+  if(status==='unsent'&&checked&&!justSent.has(r.id)){sentHidden++;return false;}
+  return true;
 }).sort((a,b)=>compareRows(a,b,$('sort-order').value));}
+const LIST_VIEWS=['saved','jobs','agent','companies','documents','reviews'],SCORED_VIEWS=['saved','jobs','agent','reviews'];
 function render(){
   CareerApplicationMail.apply(model.data.application_mail);renderExplorerFilters();
   renderMetrics();$('view-title').textContent=labels[model.view];
-  const today=model.view==='today';$('today-panel').hidden=!today;$('connections-tools').hidden=model.view!=='connections';
-  $('quick-toolbar').hidden=!['saved','jobs','agent','companies','documents','reviews'].includes(model.view);updateQuickFilters();
-  const unread=Number($('count-notifications').textContent)||0;$('count-more').textContent=String(unread);$('count-more').hidden=!unread;
-  $('expand-work').hidden=model.view!=='connections';
-  $('agent-panel').hidden=model.view!=='agent';
-  const favoriteCompanies=model.view==='favorite-companies';$('favorite-companies-panel').hidden=!favoriteCompanies;
-  const spotlight=model.view==='spotlight';$('spotlight-panel').hidden=!spotlight;
-  const extra=['connections','integrations','intelligence','notifications','application-profile'].includes(model.view);$('application-profile-panel').hidden=model.view!=='application-profile';$('notifications-panel').hidden=model.view!=='notifications';$('connections-panel').hidden=model.view!=='connections';$('integrations-panel').hidden=model.view!=='integrations';$('intelligence-panel').hidden=model.view!=='intelligence';
+  const view=model.view,today=view==='today',list=LIST_VIEWS.includes(view);
+  $('today-panel').hidden=!today;$('connections-tools').hidden=view!=='connections';$('list-view').hidden=!list;
+  const unread=Number($('count-notifications').textContent)||0;$('count-more').textContent=String(unread);$('count-more').hidden=!unread;$('count-notifications').classList.toggle('has-unread',unread>0);
+  $('expand-work').hidden=view!=='connections';
+  $('agent-panel').hidden=view!=='agent';
+  const favoriteCompanies=view==='favorite-companies';$('favorite-companies-panel').hidden=!favoriteCompanies;
+  const spotlight=view==='spotlight';$('spotlight-panel').hidden=!spotlight;
+  const extra=['connections','integrations','intelligence','notifications','application-profile'].includes(view);$('application-profile-panel').hidden=view!=='application-profile';$('notifications-panel').hidden=view!=='notifications';$('connections-panel').hidden=view!=='connections';$('integrations-panel').hidden=view!=='integrations';$('intelligence-panel').hidden=view!=='intelligence';
   // Since 4 Nov 2026 the tracker is the colour-coded sheet; the old 'sheet' view is an alias.
-  const sheet=model.view==='sheet'||model.view==='tracker';$('sheet-panel').hidden=!sheet;
-  const parma=model.view==='parma-research'||sheet,impact=model.view==='impact',newsletter=model.view==='newsletter',tracker=false,linkedin=model.view==='linkedin-profile'||model.view==='linkedin-cv',linkedinCv=model.view==='linkedin-cv',portfolioReview=model.view==='portfolio-review';$('parma-research-panel').hidden=!parma||sheet;$('impact-panel').hidden=!impact;$('newsletter-panel').hidden=!newsletter;$('linkedin-profile-panel').hidden=!linkedin||linkedinCv;$('linkedin-cv-panel').hidden=!linkedinCv;$('portfolio-review-panel').hidden=!portfolioReview;
-  for(const selector of ['.metrics','.toolbar','.search','.filter-drawer','.table-wrap','.pagination','#results-status','#empty'])document.querySelector(selector).hidden=today||parma||impact||newsletter||linkedin||portfolioReview||extra||favoriteCompanies||spotlight;
-  document.querySelector('.metrics').hidden=today||model.view==='documents'||parma||impact||newsletter||linkedin||portfolioReview||extra||favoriteCompanies||spotlight||tracker;
-  $('status').hidden=tracker;$('tracker-stage').hidden=!tracker;
-  document.querySelector('table').classList.toggle('tracker-table',tracker);
-  const headings=document.querySelectorAll('thead th');headings[2].textContent=tracker?'Stato': 'Sede';headings[3].textContent=tracker?'Invio / Follow-up':'Documenti';headings[4].textContent=tracker?'Canale / CV / Esito':'Revisione';
-  $('view-subtitle').textContent=model.view==='companies'?'Target e candidature spontanee, non vacancy confermate':model.view==='documents'?'I CV nelle cartelle di Drive (CV Base 2026-10): la lista si aggiorna da sola quando cambiano i file.':'Annunci archiviati: verifica l’apertura prima della candidatura';
-  if(model.view==='agent')$('view-subtitle').textContent='Pacchetti conservati tramite Mi interessa: accesso privato e verifica prima dell\'invio';
-  if(impact)$('view-subtitle').textContent='Dati verificabili per riscrivere i CV con risultati concreti';
-  if(tracker)$('view-subtitle').textContent='Candidature aggiornate dalle email selezionate e dalle tue modifiche. Nessun invio dalla dashboard.';
+  const sheet=view==='sheet'||view==='tracker';$('sheet-panel').hidden=!sheet;
+  const parma=view==='parma-research',impact=view==='impact',newsletter=view==='newsletter',linkedin=view==='linkedin-profile',linkedinCv=view==='linkedin-cv',portfolioReview=view==='portfolio-review';
+  $('parma-research-panel').hidden=!parma;$('impact-panel').hidden=!impact;$('newsletter-panel').hidden=!newsletter;$('linkedin-profile-panel').hidden=!linkedin;$('linkedin-cv-panel').hidden=!linkedinCv;$('portfolio-review-panel').hidden=!portfolioReview;
+  const subtitles={saved:'Offerte salvate su LinkedIn e Indeed: affinità con i tuoi CV a colpo d’occhio, apertura ricontrollata in automatico dove possibile.',jobs:'Archivio di tutti gli annunci visti: verifica l’apertura prima della candidatura.',reviews:'Annunci completi e aziende con una revisione: verifica l’apertura prima della candidatura.',companies:'Target e candidature spontanee, non vacancy confermate',documents:'I CV nelle cartelle di Drive (CV Base 2026-10): la lista si aggiorna da sola quando cambiano i file.',agent:'Pacchetti conservati tramite Mi interessa: accesso privato e verifica prima dell\'invio',impact:'Dati verificabili per riscrivere i CV con risultati concreti','parma-research':'Nove aziende, priorità motivate e stato verificato al 14 ottobre 2026.','favorite-companies':'Fonti ufficiali · area di Parma · affinità con i CV base approvati',spotlight:'Offerte con analisi dettagliata · affinità di Career Desk e copertura dei requisiti',tracker:'Le tue candidature: affinità, colori per fase, filtri per colonna, ordinamento ed export in Excel.',sheet:'Le tue candidature: affinità, colori per fase, filtri per colonna, ordinamento ed export in Excel.'};
+  $('view-subtitle').textContent=subtitles[view]||'';
   if(newsletter)$('view-subtitle').textContent=canConfigure()?'Configurazione del prossimo ciclo; nessuna email inviata al salvataggio.':'Newsletter in sola lettura. Collega GitHub in Connessioni per modificarla.';
-  if(linkedin||portfolioReview)$('view-subtitle').textContent='';
-  if(parma)$('view-subtitle').textContent='Nove aziende, priorità motivate e stato verificato al 14 ottobre 2026.';
   $('updated').textContent='Aggiornato '+new Date(model.data.updated_at).toLocaleDateString('it-IT');
   document.querySelectorAll('[data-view]').forEach(b=>{b.classList.toggle('active',b.dataset.view===model.view);b.setAttribute('aria-current',b.dataset.view===model.view?'page':'false');});
-  renderTrackerSummary(tracker);
-  if(today){$('view-subtitle').textContent='';renderToday();return;}
-  if(extra){$('view-subtitle').textContent='';if(model.view==='application-profile')CareerActions.renderProfile($('application-profile-panel'));else if(model.view==='notifications')CareerApplicationMail.render();else if(model.view==='connections')renderConnections();else if(model.view==='integrations')renderIntegrations();else renderJobIntelligence();return;}
-  if(sheet){$('view-subtitle').textContent='Le tue candidature: colori per fase, filtri per colonna, ordinamento ed export in Excel.';CareerSheet.render($('sheet-panel'));return;}
+  document.body.dataset.screen=view;
+  if(today){renderToday();return;}
+  if(extra){if(view==='application-profile')CareerActions.renderProfile($('application-profile-panel'));else if(view==='notifications')CareerApplicationMail.render();else if(view==='connections')renderConnections();else if(view==='integrations')renderIntegrations();else renderJobIntelligence();return;}
+  if(sheet){CareerSheet.render($('sheet-panel'));return;}
   if(parma){renderParmaResearch();return;}
   if(impact){renderImpact();return;}
   if(newsletter){renderNewsletter();return;}
-  if(favoriteCompanies){$('view-subtitle').textContent='Fonti ufficiali · area di Parma · affinità con i CV base approvati';renderFavoriteCompanies();return;}
-  if(spotlight){$('view-subtitle').textContent='Offerte con analisi dettagliata · affinità di Career Desk e copertura dei requisiti';renderSpotlight();return;}
+  if(favoriteCompanies){renderFavoriteCompanies();return;}
+  if(spotlight){renderSpotlight();return;}
   if(linkedinCv){renderLinkedInCv();return;}
   if(linkedin){renderLinkedInProfile();return;}
   if(portfolioReview){renderLinkedInProfile('portfolio');return;}
+  if(list)renderList();
+}
+// The table of offers (and of companies, CV folders, saved packages): always the same columns, filters and sort.
+function renderList(){
+  const scored=SCORED_VIEWS.includes(model.view),table=$('list-table');
+  table.classList.toggle('no-score',!scored);document.querySelector('.metrics').hidden=model.view==='documents';
+  for(const el of [document.querySelector('#quick-filters .chip-group'),$('live-filter'),$('age-filter'),$('fit-tier'),$('quick-direct')])el.hidden=!scored;
+  // Saved packages carry neither a first-seen date nor an online check: these two filters would do nothing.
+  if(model.view==='agent')$('live-filter').hidden=$('age-filter').hidden=true;
+  // The CV library is searched by name only; companies have no star.
+  const library=model.view==='documents';for(const el of [$('quick-filters'),$('sort-order'),$('filters-toggle'),$('list-filters')])el.hidden=library;
+  $('quick-favorite').hidden=model.view==='companies';
+  const heads={documents:['CV base','Cartella','Dove','Stato'],companies:['Azienda','CV','Sede','Stato']}[model.view]||['Offerta','CV','Sede','Stato annuncio'];
+  ['main-cell','cv-cell','location-cell','status-cell'].forEach((cls,index)=>{const th=table.querySelector('thead .'+cls);(th.querySelector('button')||th).textContent=heads[index];});
+  rememberFilters();updateQuickFilters();
   const rows=visibleRows(),pages=Math.max(1,Math.ceil(rows.length/30));model.page=Math.min(model.page,pages-1);
-  const fragment=document.createDocumentFragment();$('rows').replaceChildren();$('empty').hidden=rows.length!==0;$('results-status').textContent=rows.length+' risultati';const driveRoot=model.view==='documents'&&model.data.base_cvs?.[0]?.drive_root_url;if(driveRoot)$('results-status').append(' · ',safeLink(driveRoot,'Cartella Drive dei CV base'));
-  for(const row of rows.slice(model.page*30,(model.page+1)*30)){
-    if(row.kind==='base'){fragment.append(baseCVRow(row));continue;}
-    const state=applicationState(row),tr=node('tr');tr.dataset.id=row.id;tr.classList.toggle('sent',!!state.checked);
-    const check=node('td',undefined,'check-cell');if(row.kind!=='document'){const input=node('input');input.type='checkbox';input.checked=!!state.checked;input.setAttribute('aria-label','Candidatura già inviata a '+(row.company||row.name));input.addEventListener('change',()=>{setApplicationRow(row,{checked:input.checked});if(!tracker)render();});check.append(input);}
-    const main=node('td');if(row.kind==='job'||row.kind==='agent')main.append(rowLead(row));main.append(node('div',row.company||row.name,'company'),node('div',row.title||row.role,'role'));
-    if(row.kind==='job'||row.fit){
-      const score=alignmentScore(row),summary=node('div',undefined,'alignment-summary');
-      const badge=node('span',score===null?'Allineamento n.d.':`${state.matched_cv_id?'CV selezionato':'Allineamento'} ${score}/100 · ${scoreOutOfFive(score)}/5`,'badge alignment-score');
-      badge.title='Affinità delle competenze documentate con l’annuncio; non probabilità di assunzione.';
-      summary.append(badge);
-      if(state.matched_cv_id)summary.append(node('span','Confronto del CV associato','subline'));else if(row.fit?.application_tier)summary.append(node('span',fitLabels[row.fit.application_tier]||'Da verificare','subline'));
-      main.append(summary);if(state.matched_cv_id)main.append(node('div','CV associato: '+(getDoc(row)?.folder||'non disponibile'),'subline'));
-    }
-    if(row.kind==='job'){
-      CareerActions.badges(main,row);
-      if(isApplied(row)){const base=baseCVInfo(row);main.append(node('div',base.label+(base.override?' · Scelta manuale':''),'subline'));}
-      if(row.saved){
-        const platform=row.saved_platform||(/indeed/i.test(row.source||'')?'Indeed':'LinkedIn');
-        main.append(node('span',platform,'badge'));
-        if(row.also_saved_on?.includes('Indeed'))main.append(node('span','anche su Indeed','badge'));
-      }else main.append(node('div','Ricerca archiviata','subline'));
-      if(row.platform_save){
-        const save=row.platform_save,platform=String(save.platform||'').toLowerCase()==='indeed'?'Indeed':'LinkedIn';
-        const labels={pending:'In attesa del PC',saved:'Salvato su '+platform,already_saved:'Gi\u00e0 salvato su '+platform,no_match:'Non trovato su LinkedIn n\u00e9 Indeed',ambiguous:'Pi\u00f9 offerte simili: salva tu',closed:'Offerta chiusa: non salvabile',blocked:'Indeed blocca il salvataggio automatico',login_required:'Accesso richiesto su '+platform,challenge:'Verifica richiesta dalla piattaforma',failed:'Salvataggio da verificare'};
-        if(labels[save.status])main.append(node('div',labels[save.status],'subline'));
-      }
-      const observed=row.first_seen_at||row.captured_at;
-      if(row.saved&&observed)main.append(node('div','Rilevato il '+new Date(observed).toLocaleDateString('it-IT'),'subline'));
-    }
-    const place=node('td',row.location||row.place||'—','location-cell');
-    const files=node('td'),actions=node('div',undefined,'file-actions'),doc=getDoc(row,true);
-    if(tracker){
-      main.append(node('div',row.location||row.place||'Sede non registrata','subline'),node('div',row.sources.map(source=>({job:'Annuncio',company:'Azienda / recruiter',agent:'AI Job Agent',archived:'Non presente nel catalogo'}[source]||source)).join(' · '),'subline'));
-      place.replaceChildren(stageSelect(row));
-      for(const [field,label]of [['submitted_on','Invio'],['follow_up','Follow-up']])files.append(node('div',label+': '+(state[field]?new Date(state[field]+'T00:00:00').toLocaleDateString('it-IT'):'non registrato'),'subline'));
-      const info=node('td');info.append(node('div',state.channel||'Canale non registrato','role'),node('div',state.cv_version||'Versione CV non registrata','subline'));
-      if(state.cv_sha256){const hash=node('div','SHA256 '+state.cv_sha256.slice(0,12),'subline');hash.title=state.cv_sha256;info.append(hash);}
-      if(state.outcome)info.append(node('div',state.outcome,'tracker-outcome'));
-      if(state.note)info.append(node('div','Note presenti','subline'));
-      if(state.contacts?.length)info.append(node('div',state.contacts.length+' contatti','subline'));
-      const open=node('td',undefined,'open-cell'),edit=button('','pencil',()=>showDetail(row),'icon');edit.title='Modifica candidatura';edit.setAttribute('aria-label','Modifica candidatura '+(row.company||row.name));open.append(edit);
-      tr.append(check,main,place,files,info,open);fragment.append(tr);continue;
-    }
-    if(row.kind==='agent'){for(const kind of ['cv','posting','company'])if(row.files[kind])actions.append(button(row.files[kind].label,'download',()=>downloadAgent(row,kind)));}
-    else if(doc){if(doc.pending_revision)actions.append(node('span','Revisione da verificare','muted'));for(const fmt of ['pdf','docx'])if(doc.files[fmt])actions.append(button(fmt==='pdf'?'PDF':'Word',fmt==='pdf'?'file-text':'file-pen-line',()=>download(doc.files[fmt],doc.id,fmt),doc.ready?'ready':''));}
-    else actions.append(node('span',row.kind==='job'?baseCVInfo(row).label:row.complete?'CV da preparare':'CV non disponibile','muted'));
-    files.append(actions);const progress=node('td');
-    if(row.kind==='job')progress.append(node('span',statuses[row.review_status]||row.review_status,'badge '+(row.review_status==='ready'?'ready':row.review?'review':!row.complete?'warn':'')));
-    else progress.append(node('span',row.kind==='agent'?(row.status==='needs_visual_review'?'Verifica visiva':'Da verificare'):row.cv_ready?'CV pronto':'Da verificare','badge '+(row.cv_ready?'ready':'warn')));
-    const open=node('td',undefined,'open-cell');const b=button('','chevron-right',()=>showDetail(row),'icon');b.title='Apri dettagli';b.setAttribute('aria-label','Apri '+(row.company||row.name));open.append(b);
-    tr.append(check,main,place,files,progress,open);fragment.append(tr);
-  }
+  sentKeys=SCORED_VIEWS.includes(model.view)?sentApplicationKeys():new Set();
+  const fragment=document.createDocumentFragment(),status=$('results-status');$('rows').replaceChildren();
+  status.replaceChildren(node('strong',String(rows.length)),document.createTextNode(rows.length===1?' risultato':' risultati'));
+  if(closedHidden)status.append(' · ',button(closedHidden===1?'1 chiusa nascosta: mostra':closedHidden+' chiuse nascoste: mostra',null,()=>{$('live-filter').value='all';model.page=0;render();},'link-button'));
+  if(sentHidden&&model.view==='saved')status.append(' · ',button(sentHidden===1?'1 già inviata nascosta: mostra':sentHidden+' già inviate nascoste: mostra',null,()=>{$('status').value='';model.page=0;render();},'link-button'));
+  const driveRoot=model.view==='documents'&&model.data.base_cvs?.[0]?.drive_root_url;if(driveRoot)status.append(' · ',safeLink(driveRoot,'Cartella Drive dei CV base'));
+  const empty=$('empty');empty.hidden=rows.length!==0;
+  if(!empty.hidden){empty.replaceChildren(node('p','Nessun risultato con questi filtri.'));if(activeFilterCount()||$('search').value)empty.append(button('Azzera i filtri','rotate-ccw',resetFilters));}
+  for(const row of rows.slice(model.page*30,(model.page+1)*30))fragment.append(row.kind==='base'?baseCVRow(row):listRow(row));
   $('rows').append(fragment);
-  $('previous').disabled=model.page===0;$('next').disabled=model.page>=pages-1;$('page-count').textContent=`${model.page+1} / ${pages}`;icons();
+  document.querySelector('.pagination').hidden=pages<2;
+  $('previous').disabled=model.page===0;$('next').disabled=model.page>=pages-1;$('page-count').textContent=`${model.page+1} / ${pages}`;
+  renderLivenessStatus();icons();
+}
+// One row: affinity first, then what matches, the CV to send, where, whether it is still online, and the actions.
+function listRow(row){
+  const state=applicationState(row),tr=node('tr'),job=row.kind==='job',fitted=job||!!row.fit,name=row.company||row.name||'',score=fitted?alignmentScore(row):null;
+  // A closed or archived posting is never dressed as a vacancy to apply to: no green level, no new Auto Apply.
+  const ended=job&&['archived','closed'].includes(DeskUI.liveness(row)?.state);
+  tr.dataset.id=row.id;tr.classList.toggle('sent',!!state.checked);tr.classList.toggle('closed',job&&DeskUI.liveness(row)?.state==='closed');
+  const where=row.location||row.place||'',near=row.location_verification==='verified'&&Number.isFinite(row.distance_from_parma_km)?(row.distance_from_parma_km<1?'Parma':'≈ '+Math.round(row.distance_from_parma_km)+' km da Parma'):'';
+  const scoreCell=node('td',undefined,'score-cell');
+  if(fitted){
+    const box=node('div',undefined,'score'),ring=scoreRing(score),side=node('div',undefined,'score-side');
+    ring.title=score===null?'Affinità non disponibile per questo annuncio.':`${state.matched_cv_id?'CV selezionato':'Allineamento'} ${score}/100 · ${scoreOutOfFive(score)}/5. Affinità delle competenze documentate con l’annuncio; non probabilità di assunzione.`;
+    side.append(node('span',score===null?'—':scoreOutOfFive(score)+'/5','score-five'));
+    const bar=evidenceBar(DeskUI.glance(row.fit));if(bar)side.append(bar);
+    box.append(ring,side);scoreCell.append(box);
+  }
+  const main=node('td',undefined,'main-cell'),head=node('div',undefined,'row-head'),names=node('div',undefined,'row-names');
+  if(job||row.kind==='agent')head.append(favoriteButton(row));
+  names.append(node('div',name,'company'),node('div',row.title||row.role||'','role'));
+  // The place column is hidden on narrower screens: the same text is repeated here and shown only there.
+  if(where)names.append(node('div',where+(near&&near!==where?' · '+near:''),'row-place'));
+  head.append(names);main.append(head);
+  if(fitted){const chips=glanceChips(row.fit,3,2);if(chips)main.append(chips);}
+  const meta=node('div',undefined,'row-meta');
+  if(fitted){if(state.matched_cv_id)meta.append(node('span','Confronto del CV associato','tag'));else if(row.fit?.application_tier)meta.append(node('span',fitLabels[row.fit.application_tier]||'Da verificare','tag'+(ended?'':' tier-'+row.fit.application_tier)));}
+  if(job){
+    if(row.saved){
+      const platform=row.saved_platform||(/indeed/i.test(row.source||'')?'Indeed':'LinkedIn');
+      meta.append(node('span',platform,'tag'));
+      if(row.also_saved_on?.includes('Indeed'))meta.append(node('span','anche su Indeed','tag'));
+    }else meta.append(node('span','Ricerca archiviata','tag'));
+    if(row.platform_save){
+      const save=row.platform_save,platform=String(save.platform||'').toLowerCase()==='indeed'?'Indeed':'LinkedIn';
+      const labels={pending:'In attesa del PC',saved:'Salvato su '+platform,already_saved:'Gi\u00e0 salvato su '+platform,no_match:'Non trovato su LinkedIn n\u00e9 Indeed',ambiguous:'Pi\u00f9 offerte simili: salva tu',closed:'Offerta chiusa: non salvabile',blocked:'Indeed blocca il salvataggio automatico',login_required:'Accesso richiesto su '+platform,challenge:'Verifica richiesta dalla piattaforma',failed:'Salvataggio da verificare'};
+      if(labels[save.status])meta.append(node('span',labels[save.status],'tag'));
+    }
+  }
+  // The same job can be on two sites or republished: warn before a second application, never hide.
+  if(job&&!isApplied(row)&&sentKeys.has(DeskUI.applicationKey(name,row.title||row.role))){const flag=node('span','Forse già inviata: controlla','badge warn');flag.title=MAYBE_SENT_HINT;meta.append(flag);}
+  if(job&&(!ended||CareerActions.autoApplyState(row).status))CareerActions.autoApplyButton(meta,row);
+  if(meta.childNodes.length)main.append(meta);
+  if(job)CareerActions.badges(main,row);
+  // CV: the base CV to send first (suggested while not sent, the one chosen afterwards), then the files.
+  const cv=node('td',undefined,'cv-cell'),actions=node('div',undefined,'file-actions'),doc=getDoc(row,true);
+  if(job){
+    if(isApplied(row)){const base=baseCVInfo(row);cv.append(node('div',base.label+(base.override?' · Scelta manuale':''),'cv-used'));}
+    else{const badge=suggestedCVBadge(row);if(badge)cv.append(badge);else cv.append(node('div',baseCVInfo(row).label,'cv-used'));}
+    if(state.matched_cv_id)cv.append(node('div','CV associato: '+(getDoc(row)?.folder||'non disponibile'),'subline'));
+  }
+  if(row.kind==='agent'){for(const kind of ['cv','posting','company'])if(row.files[kind])actions.append(button(row.files[kind].label,'download',()=>downloadAgent(row,kind)));}
+  else if(doc){if(doc.pending_revision)actions.append(node('span','Revisione da verificare','muted'));for(const fmt of ['pdf','docx'])if(doc.files[fmt])actions.append(button(fmt==='pdf'?'PDF':'Word',fmt==='pdf'?'file-text':'file-pen-line',()=>download(doc.files[fmt],doc.id,fmt),doc.ready?'ready':''));}
+  else if(!job)actions.append(node('span',row.complete?'CV da preparare':'CV non disponibile','muted'));
+  if(actions.childNodes.length)cv.append(actions);
+  if(job&&row.review_status)cv.append(node('span',statuses[row.review_status]||row.review_status,'cv-state '+(row.review_status==='ready'?'ready':row.review?'review':!row.complete?'warn':'')));
+  const place=node('td',undefined,'location-cell');place.append(node('div',where||'—','place'));
+  if(near)place.append(node('div',near,'subline'));
+  // Annuncio: is it still online (only what a check established) and when it was first seen.
+  const status=node('td',undefined,'status-cell');
+  if(job){
+    const live=livenessBadge(row,true),note=rowLiveness(row)?.note;if(live)status.append(live);if(note)status.append(node('div',note,'subline'));
+    if(isApplied(row)&&Number.isFinite(Date.parse(state.submitted_on||'')))status.append(node('div','Inviata il '+new Date(state.submitted_on).toLocaleDateString('it-IT'),'subline sent-on'));
+    // Without a date no follow-up reminder can start; the date is saved only by this tap, never guessed.
+    else if(isApplied(row)&&!state.submitted_on){const mark=button('Segna la data di oggi',null,()=>{setApplicationRow(row,{submitted_on:todayISO()});toast('Data di invio: oggi.');render();},'mark-date');mark.title='Solo se l’hai inviata oggi: la data fa partire il promemoria del sollecito dopo 10 giorni.';status.append(mark);}
+    const observed=row.first_seen_at||row.captured_at||row.posted_at;
+    if(observed&&Number.isFinite(Date.parse(observed)))status.append(node('div',(row.saved?'Rilevata il ':'Acquisita il ')+new Date(observed).toLocaleDateString('it-IT'),'subline'));
+  }
+  else status.append(node('span',row.kind==='agent'?(row.status==='needs_visual_review'?'Verifica visiva':'Da verificare'):row.cv_ready?'CV pronto':'Da verificare','badge '+(row.cv_ready?'ready':'warn')));
+  // Actions: the details button stays the first <button> of the cell; the posting opens in one click.
+  const open=node('td',undefined,'open-cell'),bar=node('div',undefined,'row-actions'),url=row.link||row.url;
+  const details=button('','chevron-right',()=>showDetail(row),'icon details-button');details.title='Apri dettagli';details.setAttribute('aria-label','Apri '+name);
+  if(url){const link=safeLink(url,job?'Annuncio':'Sito');if(link.tagName==='A'){link.classList.add('go');link.append(icon('arrow-up-right'));link.title=job?'Apri l’annuncio originale in una nuova scheda':'Apri il sito in una nuova scheda';bar.append(link);}}
+  if(row.kind!=='document')bar.append(sentToggle(row));
+  bar.append(details);open.append(bar);
+  tr.append(scoreCell,main,cv,place,status,open);
+  tr.addEventListener('click',event=>{if(event.target.closest('a,button,input,select,label,summary')||String(window.getSelection()||''))return;showDetail(row);});
+  return tr;
+}
+// Affinity as a ring: the arc is the 0-100 score; the colour band is a display scale only (no verdict depends on it).
+function scoreRing(score,size=''){
+  const known=typeof score==='number',ring=node('span',undefined,'score-ring'+(size?' '+size:'')+' band-'+DeskUI.band(known?score:null));
+  ring.style.setProperty('--p',String(known?score:0));ring.append(node('b',known?String(score):'—'));
+  ring.setAttribute('role','img');ring.setAttribute('aria-label',known?`Affinità ${score} su 100, ${scoreOutOfFive(score)} su 5`:'Affinità non disponibile');
+  return ring;
+}
+// Thin bar beside the score: how the recognised requirements split between documented, partial, missing and to verify.
+function evidenceBar(glance){
+  if(!glance||!glance.total)return null;
+  const counts=glance.counts,partial=counts.transferable+counts.training+counts.learning,bar=node('span',undefined,'evidence-bar');
+  for(const [key,count]of [['ok',counts.direct],['part',partial],['gap',counts.missing],['open',counts.unresolved]])if(count){const part=node('span',undefined,'ev-'+key);part.style.flexGrow=String(count);bar.append(part);}
+  // What the matcher could not read stays visible, but never takes more than half of the bar.
+  if(glance.unmapped){const unread=node('span',undefined,'ev-unread');unread.style.flexGrow=String(Math.min(glance.unmapped,glance.total));bar.append(unread);}
+  bar.title=`Requisiti riconosciuti: ${counts.direct} documentati · ${partial} parziali · ${counts.missing} non documentati · ${counts.unresolved} da verificare`+(glance.unmapped?glance.unmapped===1?' · 1 frase dell’annuncio non letta':` · ${glance.unmapped} frasi dell’annuncio non lette`:'');
+  bar.setAttribute('role','img');bar.setAttribute('aria-label',bar.title);
+  return bar;
+}
+function renderLivenessStatus(){const el=$('liveness-status'),text=model.view==='saved'?livenessLine():'';el.textContent=text;el.hidden=!text;}
+// "Inviata" keeps the meaning of the old checkbox: it marks the application as sent, with no invented date.
+function sentToggle(row){
+  const label=node('label',undefined,'sent-toggle'),input=node('input');
+  input.type='checkbox';input.checked=!!applicationState(row).checked;input.setAttribute('aria-label','Candidatura già inviata a '+(row.company||row.name));
+  input.addEventListener('change',()=>{setApplicationRow(row,{checked:input.checked});if(input.checked)justSent.add(row.id);else justSent.delete(row.id);toast(input.checked?'Segnata come inviata.':'Segnata come non inviata.');render();});
+  label.append(input,node('span','Inviata'));label.title='Segna la candidatura come già inviata';
+  return label;
+}
+// Top of the detail dialog: the decision at one look (affinity, what matches, what is missing, still online?).
+function detailHero(row,after){
+  const hero=node('section',undefined,'detail-hero'),score=alignmentScore(row),state=applicationState(row),glance=DeskUI.glance(row.fit);
+  hero.setAttribute('aria-label','Riepilogo dell’offerta');
+  const gauge=node('div',undefined,'hero-score');gauge.append(scoreRing(score,'big'),node('strong',score===null?'Affinità non disponibile':`${score}/100 · ${scoreOutOfFive(score)}/5`,'hero-score-text'));
+  const tier=state.matched_cv_id?'Confronto del CV associato':fitLabels[row.fit?.application_tier];if(tier)gauge.append(node('span',tier,'tag'));
+  const body=node('div',undefined,'hero-body'),facts=node('div',undefined,'hero-facts'),live=livenessBadge(row);
+  if(live)facts.append(live);
+  if(row.location_verification==='verified'&&Number.isFinite(row.distance_from_parma_km))facts.append(node('span',row.distance_from_parma_km<1?'Parma':'≈ '+Math.round(row.distance_from_parma_km)+' km da Parma','tag'));
+  if(isApplied(row))facts.append(node('span',stages[applicationStage(row)]||'Inviata','tag sent-tag'));
+  const lead=rowLead(row,after);if(lead.children.length===1){facts.prepend(lead.firstElementChild);body.append(facts);}else body.append(facts,lead);
+  if(glance){
+    const groups=node('div',undefined,'hero-lists');
+    for(const [key,title,cls,symbol,hint]of [['matched','Combacia con il CV','ok','✓','Documentato nel CV'],['partial','Parziale','part','≈','Parziale (trasferibile o da formazione)'],['gaps','Non documentato','gap','✕','Non documentato nel CV'],['open','Da verificare','open','?','Da verificare']]){
+      const names=glance[key],total=glance.totals[key];if(!names.length)continue;
+      const group=node('div',undefined,'hero-list'),chips=node('div',undefined,'glance');group.append(node('h4',title+' · '+total));
+      for(const name of names)chips.append(glanceChip(name,cls,symbol,hint));
+      // Until the full rows arrive (phone) only the first names are known.
+      if(total>names.length){const more=node('span','+'+(total-names.length),'gchip more '+cls);more.title=hint+': '+glanceRest(names,names.length,total);chips.append(more);}
+      group.append(chips);groups.append(group);
+    }
+    body.append(groups);
+    if(glance.unmapped)body.append(node('p',glance.unmapped===1?'Un’altra frase dell’annuncio non è ricondotta a una competenza: è in «Requisiti e fonti».':`Altre ${glance.unmapped} frasi dell’annuncio non sono ricondotte a una competenza: sono in «Requisiti e fonti».`,'muted'));
+  }
+  hero.append(gauge,body);return hero;
 }
 // Library row for a CV folder on Drive: files live in that Drive folder.
 function baseCVRow(row){
@@ -623,8 +736,10 @@ function baseCVRow(row){
   else if(row.status==='changed')status.append(node('span','Modificato su Drive dopo l’approvazione','badge warn'),node('div','Approvazione del '+new Date(row.approved_at+'T00:00:00').toLocaleDateString('it-IT')+': da registrare','subline'));
   else status.append(node('span','Approvato '+new Date(row.approved_at+'T00:00:00').toLocaleDateString('it-IT')+(row.version_label?' · '+row.version_label:''),'badge ready'));
   if(when)files.append(node('div','Su Drive: '+when,'subline'));
-  const open=node('td',undefined,'open-cell');const b=button('','chevron-right',()=>showBaseDetail(row),'icon');b.title='Keyword del CV';b.setAttribute('aria-label','Keyword di '+row.name);open.append(b);
-  tr.append(node('td',undefined,'check-cell'),main,node('td','Drive','location-cell'),files,status,open);return tr;
+  const open=node('td',undefined,'open-cell'),bar=node('div',undefined,'row-actions');const b=button('','chevron-right',()=>showBaseDetail(row),'icon details-button');b.title='Keyword del CV';b.setAttribute('aria-label','Keyword di '+row.name);bar.append(b);open.append(bar);
+  main.className='main-cell';files.className='cv-cell';status.className='status-cell';
+  tr.append(node('td',undefined,'score-cell'),main,files,node('td','Drive','location-cell'),status,open);
+  tr.addEventListener('click',event=>{if(event.target.closest('a,button,input,select,label,summary')||String(window.getSelection()||''))return;showBaseDetail(row);});return tr;
 }
 // Keywords from the archived-postings pool that the base CV contains, with where they appear, and frequent gaps.
 function showBaseDetail(row){
@@ -657,21 +772,72 @@ function renderSyncAlert(sync){
   const el=$('sync-alert');if(!el)return;const {problems}=syncSummary(sync);el.replaceChildren();el.hidden=model.view==='today'||!problems.length;
   if(!el.hidden)el.append(node('span','Aggiornamenti da controllare · '),button('Vedi Oggi',null,()=>goToView('today')));
 }
+// Shared by the offers table, the detail dialog and Oggi (kept here so the offline checks of Oggi load them).
+// What matches the CV and what is missing, by name, at one look. Symbols carry the meaning without the colour.
+function glanceChip(name,cls,symbol,hint){const chip=node('span',undefined,'gchip '+cls),mark=node('span',symbol,'gmark');mark.setAttribute('aria-hidden','true');chip.append(mark,node('span',hint+': ','sr-only'),node('span',name));chip.title=hint;return chip;}
+// Names from position `from` on; the phone list knows only the first ones and how many there are in all.
+function glanceRest(names,from,total){const known=names.slice(from),hidden=total-names.length;return known.join(', ')+(hidden>0?(known.length?' e ':'')+(hidden===1?'un altro':'altri '+hidden):'');}
+function glanceChips(fit,maxMatched=4,maxGaps=3){
+  const glance=DeskUI.glance(fit);if(!glance)return null;
+  const box=node('div',undefined,'glance');let shown=0;
+  const add=(key,cls,symbol,limit,hint)=>{
+    const names=glance[key],total=glance.totals[key];
+    for(const name of names.slice(0,limit)){box.append(glanceChip(name,cls,symbol,hint));shown++;}
+    if(total>limit){const more=node('span','+'+(total-limit),'gchip more '+cls);more.title=hint+': '+glanceRest(names,limit,total);box.append(more);shown++;}
+  };
+  add('matched','ok','✓',maxMatched,'Documentato nel CV');
+  add('partial','part','≈',1,'Parziale (trasferibile o da formazione)');
+  add('gaps','gap','✕',maxGaps,'Non documentato nel CV');
+  if(glance.totals.open){const open=node('span',undefined,'gchip open'),mark=node('span','?','gmark');mark.setAttribute('aria-hidden','true');open.append(mark,node('span',glance.totals.open+' da verificare'));open.title='Da verificare: '+glanceRest(glance.open,0,glance.totals.open);box.append(open);shown++;}
+  return shown?box:null;
+}
+// Is the posting still online? Only what an automatic check established; otherwise it says what is missing.
+// The recurring check reads postings not acted on yet: on a sent application only a conclusive answer is shown.
+function rowLiveness(row){const live=DeskUI.liveness(row);return live&&isApplied(row)&&!['open','closed','archived'].includes(live.state)?null:live;}
+function livenessBadge(row,compact){
+  const live=rowLiveness(row);if(!live)return null;
+  const badge=node('span',undefined,'live live-'+live.state),dot=node('span',undefined,'live-dot');dot.setAttribute('aria-hidden','true');
+  badge.append(dot,node('span',live.label,'live-label'));if(live.when&&!compact)badge.append(node('span',live.when,'live-when'));
+  badge.title=live.detail+(live.checked_at?' Ultimo controllo: '+new Date(live.checked_at).toLocaleString('it-IT',{dateStyle:'short',timeStyle:'short'})+'.':'');
+  return badge;
+}
+// Recurring check of the saved postings, in one line: counts by state and the last check that got an answer.
+function livenessLine(){
+  const counts={open:0,stale:0,closed:0,unknown:0,manual:0,archived:0};let last=0;
+  for(const row of model.data.jobs||[]){if(!row.saved||isApplied(row))continue;const live=DeskUI.liveness(row);if(!live)continue;counts[live.state]++;const at=Date.parse(live.verified_at||'');if(Number.isFinite(at)&&at>last)last=at;}
+  const summary=model.data.liveness_summary,parts=[];
+  if(counts.open)parts.push(counts.open+(counts.open===1?' aperta':' aperte'));
+  if(counts.stale)parts.push(counts.stale+' da riverificare');
+  if(counts.unknown)parts.push(counts.unknown+' da verificare');
+  if(counts.manual)parts.push(counts.manual+' da verificare a mano');
+  if(counts.closed)parts.push(counts.closed+(counts.closed===1?' chiusa':' chiuse'));
+  if(!parts.length)return '';
+  const pause=Date.parse(summary?.cooldown_until||'');
+  return 'Controllo offerte salvate non inviate: '+parts.join(' · ')+(last?' · ultima verifica riuscita '+DeskUI.ago(new Date(last).toISOString()):' · nessuna verifica ancora riuscita')
+    +(summary?.last_run?.stopped==='offline'?' · ultimo tentativo senza rete':'')
+    +(summary?.run_alert?' · ultimo controllo con risposte anomale: nessun annuncio è stato segnato chiuso':'')
+    +(Number.isFinite(pause)&&pause>Date.now()?' · controllo in pausa, LinkedIn ha chiesto di rallentare: riprende da solo':'');
+}
 function todayFavoritePostings(){return (model.data.favorite_companies?.companies||[]).flatMap(company=>(company.postings||[]).filter(p=>p.active!==false).map(p=>({...p,company:company.name,company_status:company.status})));}
 function todayIsOpen(row){
   const state=applicationState(row),status=row.registry_lifecycle_status||row.lifecycle_status||row.job_status;
   const expiry=Date.parse(row.source_expires_at||row.expires_at||'');
-  return !isApplied(row)&&!['dismissed','rejected','withdrawn','no_response','offer_declined'].includes(state.stage)&&!state.dismissed&&!['dismissed','irrelevant'].includes(row.feedback)&&row.active!==false&&!row.historical_only&&row.visibility!=='historical_only'&&!['expired','closed','archived','dismissed'].includes(status)&&(!Number.isFinite(expiry)||expiry>Date.now());
+  return !isApplied(row)&&!['dismissed','rejected','withdrawn','no_response','offer_declined'].includes(state.stage)&&!state.dismissed&&!['dismissed','irrelevant'].includes(row.feedback)&&row.active!==false&&!row.historical_only&&row.visibility!=='historical_only'&&!['expired','closed','archived','dismissed'].includes(status)&&!['closed','removed'].includes(row.liveness?.status)&&(!Number.isFinite(expiry)||expiry>Date.now());
 }
+const MAYBE_SENT_HINT='In Candidature c’è un invio alla stessa azienda con lo stesso titolo: controlla prima di candidarti.';
+function sentApplicationKeys(){return new Set(applicationRows().filter(r=>isApplied(r)&&(r.title||r.role)).map(r=>DeskUI.applicationKey(r.company||r.name,r.title||r.role)).filter(Boolean));}
 function todayCandidates(){
   const seen=new Set(),candidates=[];
+  // The same job can be on two sites: a pick that looks like an application already sent is flagged and goes last.
+  const sent=sentApplicationKeys();
   const cvCode=key=>(model.data.favorite_companies?.cv_options||[]).find(cv=>String(cv.key)===String(key))?.code||({1:'dd',2:'sd','2a':'ds',3:'cm',4:'pm',5:'hy'})[key]||'da scegliere';
   for(const row of model.data.jobs.filter(r=>r.saved))if(todayIsOpen(row)&&alignmentScore(row)!==null){const cv=suggestedCV(row);candidates.push({row,company:row.company,title:row.title,score:alignmentScore(row),cv:cvCode(cv?.id),url:row.link});}
   for(const posting of todayFavoritePostings()){
     const score=favoriteScore(posting),row={...posting,id:posting.job_id?'job:'+posting.job_id:posting.id,kind:'job',link:posting.url};
     if(score&&['consigliata','da_valutare'].includes(score.verdict)&&todayIsOpen(row))candidates.push({row,company:posting.company,title:posting.title,score:score.score,cv:cvCode(score.cv_key),url:posting.url,official:true});
   }
-  return candidates.sort((a,b)=>b.score-a.score).filter(item=>{const key=applicationIdentity({...item.row,job_id:null,link:item.url||item.row.link});if(seen.has(key))return false;seen.add(key);return true;}).slice(0,5);
+  return candidates.sort((a,b)=>b.score-a.score).filter(item=>{const key=applicationIdentity({...item.row,job_id:null,link:item.url||item.row.link});if(seen.has(key))return false;seen.add(key);return true;})
+    .map(item=>({...item,maybeSent:sent.has(DeskUI.applicationKey(item.company,item.title))})).sort((a,b)=>a.maybeSent-b.maybeSent).slice(0,5);
 }
 // Spotlight, 20 Dec 2026: postings with a detailed analysis. Read-only: no tracker changes, no requests.
 const spotlightLevels=[['guidato','Ho guidato'],['applicato','Ho applicato'],['conosco','Conosco'],['gap','Gap']];
@@ -680,10 +846,10 @@ function spotlightNext(offer){const today=todayISO();return (offer.next_actions|
 function spotlightDay(value){const d=new Date(value+'T12:00:00');return value&&!isNaN(d)?d.toLocaleDateString('it-IT',{weekday:'short',day:'numeric',month:'short'}):'';}
 function spotlightDesk(offer){
   const ref=offer.career_desk;if(!ref)return null;
-  if(ref.kind==='job'){const row=(model.data.jobs||[]).find(r=>r.id===ref.row_id);if(!row)return null;return {row,score:alignmentScore(row),cv:suggestedCV(row)?.label||'',source:'Offerte'};}
+  if(ref.kind==='job'){const row=(model.data.jobs||[]).find(r=>r.id===ref.row_id);if(!row)return null;return {row,score:alignmentScore(row),cv:suggestedCV(row)?.label||'',source:'Offerte',hint:DeskUI.SCORE_SOURCE.list};}
   if(ref.kind==='favorite'){
     const code=key=>(model.data.favorite_companies?.cv_options||[]).find(cv=>String(cv.key)===String(key))?.code||'';
-    for(const company of model.data.favorite_companies?.companies||[]){const posting=(company.postings||[]).find(p=>p.id===ref.posting_id);if(!posting)continue;const score=favoriteScore(posting);return {score:score?score.score:null,verdict:score?favoriteVerdicts[score.verdict]:'',cv:score?[code(score.cv_key),score.alt_cv_key?'alternativa '+code(score.alt_cv_key):''].filter(Boolean).join(' · '):'',source:'Aziende preferite'};}
+    for(const company of model.data.favorite_companies?.companies||[]){const posting=(company.postings||[]).find(p=>p.id===ref.posting_id);if(!posting)continue;const score=favoriteScore(posting);return {score:score?score.score:null,verdict:score?favoriteVerdicts[score.verdict]:'',cv:score?[code(score.cv_key),score.alt_cv_key?'alternativa '+code(score.alt_cv_key):''].filter(Boolean).join(' · '):'',source:'Aziende preferite',hint:DeskUI.SCORE_SOURCE.favorite};}
   }
   return null;
 }
@@ -698,7 +864,7 @@ function renderSpotlight(){
   for(const offer of sorted){
     const card=node('article',undefined,'linkedin-item spotlight-offer'),heading=node('div',undefined,'linkedin-item-heading'),badges=node('div',undefined,'linkedin-cv-badges'),desk=spotlightDesk(offer),coverage=offer.coverage,next=spotlightNext(offer),scored=desk&&desk.score!==null;
     heading.append(node('h3',offer.company+' · '+offer.title),badges);card.append(heading);
-    badges.append(node('span',scored?`Affinità Career Desk ${desk.score}/100 · ${scoreOutOfFive(desk.score)}/5`:'Affinità Career Desk: non disponibile','badge '+(scored?'ready':'')));
+    const affinity=node('span',scored?`Affinità Career Desk ${desk.score}/100 · ${scoreOutOfFive(desk.score)}/5`:'Affinità Career Desk: non disponibile','badge'+(scored?' score-pill band-'+DeskUI.band(desk.score):''));if(scored)affinity.title=desk.hint;badges.append(affinity);
     if(coverage)badges.append(node('span',`Copertura requisiti ${coverage.percent}/100 · ${scoreOutOfFive(coverage.percent)}/5`,'badge'));
     if(offer.blocker)badges.append(node('span','Bloccante sulla carta','badge warn'));
     const place=[offer.location,offer.salary].filter(Boolean).join(' · ');if(place)card.append(node('p',place,'favorite-company-cv'));
@@ -732,10 +898,16 @@ function renderSpotlight(){
   icons();
 }
 function renderToday(){
-  const root=$('today-panel');root.replaceChildren();
-  const part=title=>{const section=node('section',undefined,'today-section');section.append(node('h2',title));root.append(section);return section;};
-  const status=part('Stato'),summary=syncSummary(model.data.linkedin_sync),line=node('p',undefined,'today-status'),dot=node('span',undefined,'dot '+(summary.problems.length?'warn':'ready'));dot.setAttribute('aria-hidden','true');line.append(dot,node('span',summary.problems.join(' · ')||'Tutto aggiornato'));status.append(line);
+  const root=$('today-panel'),tail=[];root.replaceChildren();
+  // The stylesheet lays the sections out in two columns; "App sul telefono" (reminders.js) always goes last.
+  let host=root;
+  const part=(title,layout='')=>{const section=node('section',undefined,'today-section'+(layout?' '+layout:''));section.append(node('h2',title));if(title==='App sul telefono')tail.push(section);else host.append(section);return section;};
+  const status=part('Stato','today-wide today-state'),summary=syncSummary(model.data.linkedin_sync),line=node('p',undefined,'today-status'),dot=node('span',undefined,'dot '+(summary.problems.length?'warn':'ready'));dot.setAttribute('aria-hidden','true');line.append(dot,node('span',summary.problems.join(' · ')||'Tutto aggiornato'));status.append(line);
   if(summary.problems.length)status.append(node('p',summary.action,'muted'),button('Apri Connessioni',null,()=>goToView(summary.view)));
+  const checks=livenessLine();if(checks)status.append(node('p',checks,'muted live-status'));
+  // With postings to evaluate, reminders and tasks sit in a side column beside them (same order in the page).
+  const candidates=todayCandidates(),columns=node('div',undefined,'today-columns today-wide'),side=node('div',undefined,'today-col'),main=node('div',undefined,'today-col');
+  if(candidates.length){columns.append(side,main);root.append(columns);host=side;}
   if(typeof CareerReminders!=='undefined')CareerReminders.renderToday(part);
   const todo=[],applications=applicationRows(),openRow=row=>()=>{goToView('tracker');showDetail(row);};
   for(const row of applications){
@@ -751,11 +923,23 @@ function renderToday(){
   const tasks=part('Da fare');
   for(const item of todo.sort((a,b)=>a.priority-b.priority||a.at.localeCompare(b.at)).slice(0,6)){const row=node('div',undefined,'compact-row');row.append(node('span',item.text),button('Apri',null,item.open));tasks.append(row);}
   if(!todo.length)tasks.append(node('p','Niente da fare oggi.','muted'));
-  const spotlight=spotlightOffers();if(spotlight.length){const section=part('Spotlight');for(const offer of spotlight){const desk=spotlightDesk(offer),next=spotlightNext(offer),row=node('div',undefined,'compact-row');row.append(node('span',offer.company+' · '+offer.title+(next?' — '+spotlightDay(next.date)+': '+next.text:'')),node('span',desk&&desk.score!==null?`${desk.score}/100 · ${scoreOutOfFive(desk.score)}/5`:offer.coverage?`copertura ${offer.coverage.percent}/100 · ${scoreOutOfFive(offer.coverage.percent)}/5`:'in analisi','badge'));section.append(row);}section.append(button('Apri Spotlight',null,()=>goToView('spotlight')));}
+  // The shortest way to an application: the best open postings first, each with its score, CV and direct link.
+  if(candidates.length){host=main;const section=part('Migliori da valutare','today-picks');host=root;for(const item of candidates){
+    const row=node('div',undefined,'compact-row pick'),meta=node('span',undefined,'pick-meta'),acts=node('span',undefined,'pick-actions'),cv=node('span','CV: '+item.cv,'muted');cv.title='CV base suggerito (sigla dei file su Drive)';
+    const points=node('span',`${item.score}/100 · ${scoreOutOfFive(item.score)}/5`,'badge score-pill band-'+DeskUI.band(item.score));points.title=DeskUI.SCORE_SOURCE[item.official?'favorite':'list'];
+    row.append(node('span',item.company+' · '+item.title,'pick-name'),points,meta,acts);
+    if(item.maybeSent){const flag=node('span','Forse già inviata: controlla','badge warn');flag.title=MAYBE_SENT_HINT;meta.append(flag);}
+    meta.append(cv);
+    if(item.official){acts.append(safeLink(item.url,'Apri'));appendFavoritePostingHints(meta,item.row);}
+    else{const live=livenessBadge(item.row);if(live)meta.append(live);if(item.url)acts.append(safeLink(item.url,'Annuncio'));acts.append(button('Apri',null,()=>showDetail(item.row)));const chips=glanceChips(item.row.fit,3,2);if(chips)row.append(chips);}
+    // Its sheet also records "Candidatura inviata oggi", with the date.
+    if(typeof CareerReminders!=='undefined'&&item.row.id)acts.append(CareerReminders.bell(item.row,render));
+    section.append(row);}section.append(button('Apri Offerte',null,()=>goToView('saved')));}
+  const spotlight=spotlightOffers();if(spotlight.length){const section=part('Spotlight');for(const offer of spotlight){const desk=spotlightDesk(offer),next=spotlightNext(offer),scored=desk&&desk.score!==null,row=node('div',undefined,'compact-row'),points=node('span',scored?`${desk.score}/100 · ${scoreOutOfFive(desk.score)}/5`:offer.coverage?`copertura ${offer.coverage.percent}/100 · ${scoreOutOfFive(offer.coverage.percent)}/5`:'in analisi','badge'+(scored?' score-pill band-'+DeskUI.band(desk.score):''));if(scored)points.title=desk.hint;row.append(node('span',offer.company+' · '+offer.title+(next?' — '+spotlightDay(next.date)+': '+next.text:'')),points);section.append(row);}section.append(button('Apri Spotlight',null,()=>goToView('spotlight')));}
   const fresh=todayFavoritePostings().filter(p=>p.is_new&&favoriteScore(p)?.verdict!=='sconsigliata').sort((a,b)=>(favoriteScore(b)?.score??-1)-(favoriteScore(a)?.score??-1)).slice(0,5);
-  if(fresh.length){const section=part('Nuove dalle aziende preferite');for(const posting of fresh){const score=favoriteScore(posting),row=node('div',undefined,'compact-row');row.append(node('span',posting.company+' · '+posting.title),node('span',score?`${score.score}/100 · ${scoreOutOfFive(score.score)}/5`:'Analisi in attesa','badge'),safeLink(posting.url,'Apri'));if(typeof CareerReminders!=='undefined'&&(posting.job_id||posting.id))row.append(CareerReminders.bell({...posting,id:posting.job_id?'job:'+posting.job_id:posting.id,kind:'job',link:posting.url},render));appendFavoritePostingHints(row,posting);section.append(row);}section.append(button('Vedi tutte',null,()=>goToView('favorite-companies')));}
-  const candidates=todayCandidates();if(candidates.length){const section=part('Migliori da valutare');for(const item of candidates){const row=node('div',undefined,'compact-row');row.append(node('span',item.company+' · '+item.title),node('span',`${item.score}/100 · ${scoreOutOfFive(item.score)}/5`,'badge'),node('span','CV: '+item.cv,'muted'),item.official?safeLink(item.url,'Apri'):button('Apri',null,()=>showDetail(item.row)));if(item.official){if(typeof CareerReminders!=='undefined'&&item.row.id)row.append(CareerReminders.bell(item.row,render));appendFavoritePostingHints(row,item.row);}section.append(row);}}
-  const sent=applications.filter(r=>isApplied(r));if(sent.length){const section=part('Le mie candidature'),numbers=node('div',undefined,'today-numbers');for(const [label,count]of [['Inviate',sent.length],['Colloqui',sent.filter(r=>applicationStage(r)==='interview').length],['Offerte',sent.filter(r=>applicationStage(r)==='offer').length],['Esiti negativi',sent.filter(r=>applicationStage(r)==='rejected').length]]){const value=node('div');value.append(node('strong',String(count)),node('span',label));numbers.append(value);}section.append(numbers,button('Apri candidature',null,()=>goToView('tracker')));}
+  if(fresh.length){const section=part('Nuove dalle aziende preferite');for(const posting of fresh){const score=favoriteScore(posting),row=node('div',undefined,'compact-row'),points=node('span',score?`${score.score}/100 · ${scoreOutOfFive(score.score)}/5`:'Analisi in attesa','badge'+(score?' score-pill band-'+DeskUI.band(score.score):''));if(score)points.title=DeskUI.SCORE_SOURCE.favorite;row.append(node('span',posting.company+' · '+posting.title),points,safeLink(posting.url,'Apri'));if(typeof CareerReminders!=='undefined'&&(posting.job_id||posting.id))row.append(CareerReminders.bell({...posting,id:posting.job_id?'job:'+posting.job_id:posting.id,kind:'job',link:posting.url},render));appendFavoritePostingHints(row,posting);section.append(row);}section.append(button('Vedi tutte',null,()=>goToView('favorite-companies')));}
+  const sent=applications.filter(r=>isApplied(r));if(sent.length){const section=part('Le mie candidature','today-wide'),numbers=node('div',undefined,'today-numbers');for(const [label,count]of [['Inviate',sent.length],['Colloqui',sent.filter(r=>applicationStage(r)==='interview').length],['Offerte',sent.filter(r=>applicationStage(r)==='offer').length],['Esiti negativi',sent.filter(r=>applicationStage(r)==='rejected').length]]){const value=node('div');value.append(node('strong',String(count)),node('span',label));numbers.append(value);}section.append(numbers,button('Apri candidature',null,()=>goToView('tracker')));}
+  root.append(...tail);
   icons();
 }
 
@@ -987,22 +1171,22 @@ function showDetail(row){
   if(row.detail_split&&!row.detail_applied){if(model.details){applyDetail(row);}else{toast('Caricamento dettagli…');ensureDetails().then(()=>{applyDetail(row);row.detail_applied=true;showDetail(row);});return;}}
   $('detail-company').textContent=row.company||row.name;$('detail-title').textContent=row.title||row.role;$('detail-location').textContent=row.location||row.place||'';
   const root=$('detail-content');root.replaceChildren();const actions=node('div',undefined,'actions');
-  if(typeof CareerReminders!=='undefined')CareerReminders.attach(root,row);
+  const remind=()=>{if(typeof CareerReminders!=='undefined')CareerReminders.attach(root,row);};
   if(row.kind==='agent'){
     if(row.link)actions.append(safeLink(row.link,'Annuncio originale'));
     for(const [kind,file]of Object.entries(row.files))actions.append(button(file.label,'download',()=>downloadAgent(row,kind)));
-    root.append(actions,node('p',row.note,'notice'));
+    root.append(actions,node('p',row.note,'notice'));remind();
     section(root,'Stato della revisione').append(node('p',row.automated_checks_passed?'Controlli automatici superati. Resta necessaria la verifica dei contenuti e delle pagine.':'Controlli da completare: non considerare questo CV pronto per l\'invio.'),node('p',row.ai_reviewed?'Revisione AI eseguita.':'Revisione AI non confermata.'));
     applicationFields(root,row,getDoc(row));
     $('detail').showModal();icons();return;
   }
-  const url=row.link||row.url;if(url)actions.append(safeLink(url,row.kind==='job'?'Annuncio originale':'Sito / candidature'));
+  const url=row.link||row.url;if(url){const link=safeLink(url,row.kind==='job'?'Annuncio originale':'Sito / candidature');if(link.tagName==='A'){link.classList.add('primary');link.append(icon('arrow-up-right'));}actions.append(link);}
   const doc=getDoc(row,true);if(doc){for(const fmt of ['pdf','docx'])if(doc.files[fmt])actions.append(button(fmt==='pdf'?'CV PDF':'CV Word','download',()=>download(doc.files[fmt],doc.id,fmt),'ready'));if(doc.drive_url)actions.append(safeLink(doc.drive_url,'Cartella Drive'));}
   if(row.posting)actions.append(button(row.posting.complete===false?'Annuncio PDF (parziale)':'Job posting PDF','file-text',()=>download(row.posting,row.job_id,'posting')));
   if(row.company_website)actions.append(safeLink(row.company_website,'Sito aziendale'));
   else if(row.kind==='job')actions.append(node('span','Sito aziendale da verificare','muted'));
-  root.append(actions);
-  if(row.kind==='job')root.prepend(rowLead(row,()=>{render();showDetail(row);}));
+  root.append(actions);remind();
+  if(row.kind==='job')root.prepend(detailHero(row,()=>{render();showDetail(row);}));
   baseCVChoice(root,row);
   for(const item of CareerActions.gateNotes(row)){const s=section(root,item.label+' · '+item.verdict);s.append(node('p',item.reason||''),node('blockquote',item.quote));}
   CareerActions.renderAutoApply(root,row);
@@ -1015,8 +1199,10 @@ function showDetail(row){
   if(row.kind==='job'){
     const observed=row.first_seen_at||row.captured_at;
     const date=observed?new Date(observed).toLocaleString('it-IT',{dateStyle:'long',timeStyle:'short'}):'non disponibile';
-    const note=row.saved?'Prima rilevazione nei tuoi annunci salvati: '+date+'. La data originale del salvataggio non ? disponibile.':'Annuncio acquisito il '+date+'.';
-    root.append(node('p',note+' Apertura attuale non verificata.','notice'));
+    const note=row.saved?'Prima rilevazione nei tuoi annunci salvati: '+date+'. La data originale del salvataggio non è disponibile.':'Annuncio acquisito il '+date+'.';
+    // Only a conclusive automatic check may say the posting is open; everything else stays "not verified".
+    const live=DeskUI.liveness(row),opening=live.state==='open'?`Apertura verificata ${live.when}: l’annuncio accettava candidature.`:live.state==='stale'?`Ultima verifica riuscita ${live.when}: ricontrolla l’annuncio prima di candidarti.`:live.state==='closed'?live.detail+(live.when?' Verificato '+live.when+'.':''):'Apertura attuale non verificata.'+(live.state==='manual'?' Il controllo automatico copre solo gli annunci LinkedIn.':'');
+    root.append(node('p',note+' '+opening,'notice'));
   }
   else if(row.note)root.append(node('p',row.note,'notice'));
   if(row.review){
@@ -1082,21 +1268,42 @@ function closeNavigation(){const open=!$('navigation-more').hidden;$('navigation
 $('navigation-toggle').onclick=()=>{const open=$('navigation-more').hidden;$('navigation-more').hidden=!open;$('navigation-toggle').setAttribute('aria-expanded',String(open));};
 document.addEventListener('keydown',event=>{if(event.key==='Escape')closeNavigation();});
 document.addEventListener('click',event=>{if(!$('career-navigation').contains(event.target)&&!$('navigation-more').hidden)closeNavigation();});
-function selectView(view){if(!Object.hasOwn(labels,view))return;closeNavigation();model.view=view;model.page=0;if(!model.data)return;render();window.scrollTo({top:0,behavior:'instant'});if(['agent','tracker','sheet'].includes(model.view)&&AgentSaved.available())loadAgentCollection();if(model.view==='newsletter'&&canConfigure()&&!model.newsletter.loaded)loadNewsletterConfig();}
+function selectView(view){if(!Object.hasOwn(labels,view))return;closeNavigation();model.view=view;model.page=0;filterView=null;justSent.clear();if(!model.data)return;render();window.scrollTo({top:0,behavior:'instant'});if(['agent','tracker','sheet'].includes(model.view)&&AgentSaved.available())loadAgentCollection();if(model.view==='newsletter'&&canConfigure()&&!model.newsletter.loaded)loadNewsletterConfig();}
 document.querySelectorAll('[data-view]').forEach(b=>b.addEventListener('click',()=>{history.replaceState(null,'',location.pathname+location.search+'#'+b.dataset.view);selectView(b.dataset.view);}));
 window.addEventListener('hashchange',()=>selectView(viewFromHash()));
 $('agent-connect').onclick=()=>{const value=$('agent-token').value.trim();$('agent-token').value='';loadAgentCollection(value||undefined);};
-let filterTimer;
-function updateQuickFilters(){
-  const ids=['area','distance','status','fit-min','fit-tier','job-source','job-lifecycle','career-profile'];
-  $('filter-count').textContent=String(ids.filter(id=>$(id).value!=='').length);
-  for(const [id,target,value]of [['quick-favorite','status','favorite'],['quick-unsent','status','unsent'],['quick-direct','fit-tier','apply_now']])$(id).setAttribute('aria-pressed',String($(target).value===value));
+let filterTimer,filterView=null;
+const quickFilters=[['quick-favorite','status','favorite'],['quick-unsent','status','unsent'],['quick-sent','status','sent'],['quick-direct','fit-tier','apply_now']];
+function filterStore(){try{return localStorage;}catch{return null;}}
+function filterValues(){return Object.fromEntries(DeskUI.FILTER_IDS.map(id=>[id,$(id).value]));}
+function activeFilterCount(){return DeskUI.activeFilters(filterValues(),model.view).length;}
+function applyFilters(values){const defaults=DeskUI.filterDefaults(model.view);for(const id of DeskUI.FILTER_IDS){const control=$(id);control.value=values[id]??defaults[id];if(control.tagName==='SELECT'&&control.selectedIndex<0)control.value=defaults[id];}}
+// Each list remembers its own filters and sort on this device: entering it restores them, every change stores them.
+function rememberFilters(){
+  if(model.view==='documents'){applyFilters({...DeskUI.filterDefaults(),'sort-order':filterView==='documents'?$('sort-order').value:'company'});filterView='documents';return;}
+  if(filterView===null)applyFilters(DeskUI.readFilters(filterStore(),model.view));
+  filterView=model.view;DeskUI.writeFilters(filterStore(),model.view,filterValues());
 }
-for(const [id,target,value]of [['quick-favorite','status','favorite'],['quick-unsent','status','unsent'],['quick-direct','fit-tier','apply_now']])$(id).onclick=()=>{$(target).value=$(target).value===value?'':value;model.page=0;render();};
+function resetFilters(){applyFilters(DeskUI.filterDefaults(model.view));$('search').value='';model.page=0;render();}
+function updateQuickFilters(){
+  const values=filterValues(),active=DeskUI.activeFilters(values,model.view);
+  const drawer=active.filter(id=>['area','distance','job-source','job-lifecycle','career-profile'].includes(id)||id==='status'&&values.status&&!quickFilters.some(([,target,value])=>target==='status'&&value===values.status)).length;
+  $('filter-count').textContent=String(active.length);$('filters-reset').hidden=!active.length&&!$('search').value;
+  $('drawer-count').textContent=String(drawer);$('drawer-count').hidden=!drawer;
+  for(const [id,target,value]of quickFilters)$(id).setAttribute('aria-pressed',String($(target).value===value));
+  for(const chip of document.querySelectorAll('#quick-filters [data-min]'))chip.setAttribute('aria-pressed',String($('fit-min').value===chip.dataset.min));
+  for(const heading of document.querySelectorAll('#list-table th[data-sort]'))heading.setAttribute('aria-sort',DeskUI.sortState(values['sort-order'],heading.dataset.sort));
+}
+// Releasing a chip goes back to the default of the view; releasing the default itself (Non inviati) switches it off.
+for(const [id,target,value]of quickFilters)$(id).onclick=()=>{const rest=DeskUI.filterDefaults(model.view)[target];$(target).value=$(target).value===value?(rest===value?'':rest):value;model.page=0;render();};
+for(const chip of document.querySelectorAll('#quick-filters [data-min]'))chip.onclick=()=>{$('fit-min').value=$('fit-min').value===chip.dataset.min?'':chip.dataset.min;model.page=0;render();};
+for(const control of document.querySelectorAll('#list-table thead button[data-sort]'))control.onclick=()=>{$('sort-order').value=DeskUI.nextSort($('sort-order').value,control.dataset.sort);model.page=0;render();};
+$('filters-reset').onclick=resetFilters;
 try{$('list-filters').open=localStorage.getItem('career-filter-drawer')==='open';}catch{}
-$('filters-toggle').onclick=()=>{$('list-filters').open=!$('list-filters').open;};
+// The bar is pinned, the drawer is not: bring it into view when it opens from further down the list.
+$('filters-toggle').onclick=()=>{const drawer=$('list-filters');drawer.open=!drawer.open;if(drawer.open){drawer.style.scrollMarginTop=$('filter-bar').offsetHeight+'px';drawer.scrollIntoView({block:'nearest'});}};
 $('list-filters').addEventListener('toggle',()=>{$('filters-toggle').setAttribute('aria-expanded',String($('list-filters').open));try{localStorage.setItem('career-filter-drawer',$('list-filters').open?'open':'closed');}catch{}});
-for(const id of ['search','area','status','distance','tracker-stage','fit-min','fit-tier','sort-order'])$(id).addEventListener(['search','fit-min'].includes(id)?'input':'change',()=>{model.page=0;clearTimeout(filterTimer);if(['search','fit-min'].includes(id))filterTimer=setTimeout(render,120);else render();});
+for(const id of ['search','area','status','distance','tracker-stage','fit-min','fit-tier','sort-order','live-filter','age-filter'])$(id).addEventListener(['search','fit-min'].includes(id)?'input':'change',()=>{model.page=0;clearTimeout(filterTimer);if(['search','fit-min'].includes(id))filterTimer=setTimeout(render,120);else render();});
 {const option=node('option','Confronto CV associato');option.value='cv_comparison';$('fit-tier').append(option);}
 {const option=node('option','Follow-up da fare');option.value='due';$('tracker-stage').append(option);}
 {const option=node('option','Ferme da 60+ giorni');option.value='stale';$('tracker-stage').append(option);}

@@ -30,7 +30,12 @@ const CareerActions=(()=>{
     return values;
   }
   function badges(parent,row){
-    for(const item of gateNotes(row))parent.append(node('div',`${item.label}: ${item.reason||item.quote} · ${item.verdict}`,'subline'));
+    // In lists only what needs attention: a passed check stays in the posting's details.
+    for(const item of gateNotes(row)){
+      if(item.verdict==='PASS')continue;
+      const text=String(item.reason||item.quote||''),line=node('div',(text.startsWith(item.label+':')?text:item.label+': '+text)+(item.verdict==='FAIL'?' · non compatibile':' · da verificare'),'subline gate-note gate-'+(item.verdict==='FAIL'?'fail':'flag'));
+      line.title='Controllo automatico sul testo dell’annuncio: '+item.verdict;parent.append(line);
+    }
     const quiet=quietSummary(applicationState(row));
     if(quiet.needs_followup)parent.append(node('div','Da sollecitare','badge warn'));
     if(quiet.stale)parent.append(node('div','Ferma da 60+ giorni','badge warn'));

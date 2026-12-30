@@ -18,17 +18,18 @@ const CareerSheet=(()=>{
   const groupOf=stage=>(groups.find(g=>g[2].includes(stage))||groups[0])[0];
   // [key, heading, kind, width, visible by default]; kind: text/date editable, ro read only.
   const columns=[
-    ['favorite','★','fav',52,true],['company','Azienda','ro',170,true],['role','Ruolo','ro',230,true],['place','Sede','ro',140,true],
+    ['favorite','★','fav',52,true],['score','Affinità','ro',128,true],['company','Azienda','ro',170,true],['role','Ruolo','ro',230,true],['place','Sede','ro',140,true],
     ['stage','Fase','stage',150,true],['submitted_on','Invio','date',130,true],['follow_up','Follow-up','date',130,true],
     ['channel','Canale','text',150,true],['recruiter','Recruiter / contatto','text',170,true],['outcome','Esito','text',190,true],
     ['note','Note','text',240,true],['contacts','Contatti','ro',110,true],['link','Annuncio','link',80,true],
     ['source','Fonte','ro',110,false],['deadline','Scadenza','date',130,false],['interview_on','Colloquio','date',130,false],
-    ['cv_version','Versione CV','text',170,false],['score','Allineamento','ro',170,false],['updated','Aggiornata','ro',110,false]
+    ['cv','CV suggerito','ro',200,false],['cv_version','Versione CV','text',170,false],['updated','Aggiornata','ro',110,false]
   ];
-  const STORE='career-sheet-columns-v1';
+  // v2 (30 Dec 2026): the affinity score is a default column; a v1 choice is kept, except for that column.
+  const STORE='career-sheet-columns-v2',OLD_STORE='career-sheet-columns-v1';
   function hidden(){
     if(view.hidden)return view.hidden;
-    let saved=null;try{saved=JSON.parse(localStorage.getItem(STORE)||'null');}catch{}
+    let saved=null;try{saved=JSON.parse(localStorage.getItem(STORE)||'null');if(!Array.isArray(saved)){const old=JSON.parse(localStorage.getItem(OLD_STORE)||'null');if(Array.isArray(old))saved=[...old.filter(key=>key!=='score'),'cv'];}}catch{}
     view.hidden=new Set(Array.isArray(saved)?saved:columns.filter(c=>!c[4]).map(c=>c[0]));
     return view.hidden;
   }
@@ -39,11 +40,12 @@ const CareerSheet=(()=>{
     switch(key){
       case'favorite':return state.favorite===true?'★':'';
       case'company':return row.company||row.name||'';
-      case'role':return cleanTitle(row.title||row.role||'');
+      case'role':return DeskUI.cleanTitle(row.title||row.role||'');
       case'place':return String(row.location||row.place||'').replace(/^None\s*/,'').trim();
       case'source':return (row.sources||[row.kind]).map(s=>sources[s]||s).join(' · ');
       case'stage':return applicationStage(row);
       case'score':{const s=alignmentScore(row);return s===null?'':s;}
+      case'cv':return suggestedCV(row)?.label||'';
       case'link':return row.link||row.url||'';
       case'updated':return (state.updatedAt||'').slice(0,10);
       case'contacts':return sanitizeContacts(state.contacts).length||'';
@@ -51,23 +53,26 @@ const CareerSheet=(()=>{
     }
   }
   function display(row,key){const v=value(row,key);if(key==='contacts')return v?v+' contatti':'';if(key==='stage')return stages[v]||v;if((dates.includes(key)||key==='updated')&&v)return new Date(v+'T00:00:00').toLocaleDateString('it-IT');return String(v);}
-  // LinkedIn cards repeat the title after a screen-reader badge: 'Role (offerta di lavoro verificata) Role'.
-  function cleanTitle(title){
-    const parts=String(title).split(/\s*\((?:offerta di lavoro verificata|verified job)\)\s*/i).map(s=>s.trim()).filter(Boolean);
-    return parts.length===2&&parts[0]===parts[1]?parts[0]:parts.join(' ');
-  }
   const daysTo=day=>day?Math.round((Date.parse(day+'T00:00:00')-Date.parse(todayISO()+'T00:00:00'))/864e5):null;
   function base(){return applicationRows().filter(r=>r.kind!=='document'&&(view.all||tracked(r)));}
   function matches(row,skip){
     const q=view.query.toLocaleLowerCase('it');
     if(skip!=='group'&&view.group&&(view.group==='due'?!isFollowUpDue(row):view.group==='favorite'?applicationState(row).favorite!==true:groupOf(applicationStage(row))!==view.group))return false;
     for(const [key,needle]of Object.entries(view.filters)){
-      if(!needle)continue;
+      if(!needle||key===skip)continue;
       if(key==='stage'){if(applicationStage(row)!==needle)return false;continue;}
       if(key==='favorite'){if((needle==='yes')!==(applicationState(row).favorite===true))return false;continue;}
+      // Affinity filters by number: "60" keeps 60 and above; "<40", "40-59" and "=75" also work.
+      if(key==='score'){const test=DeskUI.numberFilter(needle);if(test){if(!test(value(row,'score')))return false;continue;}}
       if(!display(row,key).toLocaleLowerCase('it').includes(needle.toLocaleLowerCase('it')))return false;
     }
-    return !q||columns.some(([key])=>display(row,key).toLocaleLowerCase('it').includes(q));
+    // The suggested CV is searched only while its column is shown: otherwise nothing would explain the match.
+    return !q||columns.some(([key])=>(key!=='cv'||!hidden().has('cv'))&&display(row,key).toLocaleLowerCase('it').includes(q));
+  }
+  // Applications without a score, said in words: the score filter leaves them out ("60" and even "0").
+  function missingScores(){
+    const count=base().filter(r=>matches(r,'score')&&value(r,'score')==='').length;if(!count)return '';
+    return view.filters.score?`${count} senza punteggio ${count===1?'esclusa':'escluse'}`:`${count} senza punteggio (testo dell’annuncio non in archivio)`;
   }
   function rows(){
     const order=Object.keys(stages);
@@ -87,7 +92,7 @@ const CareerSheet=(()=>{
     }
     if(kind==='link'){const url=value(row,'link');if(url)td.append(safeLink(url,'Apri'));return td;}
     if(kind==='fav'){td.className='sheet-fav';td.append(favoriteButton(row,()=>render()));return td;}
-    if(kind==='ro'){const v=value(row,key);td.textContent=key==='score'&&v!==''?`${v}/100 · ${scoreOutOfFive(v)}/5`:display(row,key);td.title=td.textContent;return td;}
+    if(kind==='ro'){const v=value(row,key);td.textContent=key==='score'&&v!==''?`${v}/100 · ${scoreOutOfFive(v)}/5`:display(row,key);td.title=td.textContent;if(key==='score'){td.className='sheet-score band-'+DeskUI.band(v===''?null:v);td.title=v===''?'Affinità non disponibile: il testo dell’annuncio non è in archivio':td.textContent+' · affinità con i CV, non probabilità di assunzione';if(v==='')td.textContent='—';}return td;}
     const input=node('input');input.type=kind==='date'?'date':'text';input.value=value(row,key);input.maxLength=key==='note'?8000:512;
     input.title=input.value;input.setAttribute('aria-label',(columns.find(c=>c[0]===key)[1])+' – '+(row.company||row.name||''));
     input.addEventListener('change',()=>{setApplicationRow(row,{[key]:input.value});input.title=input.value;flag(td,row,key);if(key==='follow_up')markRow(td.parentElement,row);});
@@ -151,7 +156,7 @@ const CareerSheet=(()=>{
       for(const [v,t]of [['','Tutte'],...Object.entries(stages)]){const o=node('option',t);o.value=v;select.append(o);}
       select.value=view.filters.stage||'';select.onchange=()=>{view.filters.stage=select.value;render();};th.append(select);return th;
     }
-    const input=node('input');input.type='search';input.placeholder='filtra';input.value=view.filters[key]||'';
+    const input=node('input');input.type='search';input.placeholder=key==='score'?'min, es. 60':'filtra';input.value=view.filters[key]||'';if(key==='score')input.title='Scrivi 60 per vedere da 60 in su; valgono anche 60+, <40, 40-59 e =75';
     input.dataset.filter=key;input.setAttribute('aria-label','Filtra la colonna '+columns.find(c=>c[0]===key)[1]);
     input.oninput=()=>keepFocus(`input[data-filter="${key}"]`,()=>{view.filters[key]=input.value;render();});
     th.append(input);return th;
@@ -167,7 +172,7 @@ const CareerSheet=(()=>{
     const reset=button('Azzera filtri','x',()=>{view.query='';view.group='';view.filters={};render();});
     reset.hidden=!(view.query||view.group||Object.values(view.filters).some(Boolean));
     const exp=button('Esporta CSV (Excel)','download',()=>saveBlob(csv(list),`candidature_${todayISO()}.csv`,'text/csv;charset=utf-8'));
-    bar.append(search,columnMenu(),all,reset,exp,node('span',list.length===1?'1 riga':`${list.length} righe`,'muted'));root.append(bar);
+    bar.append(search,columnMenu(),all,reset,exp,node('span',list.length===1?'1 riga':`${list.length} righe`,'muted'));const missing=missingScores();if(missing)bar.append(node('span',missing,'muted sheet-missing'));root.append(bar);
     const wrap=node('div',undefined,'sheet-wrap'),table=node('table',undefined,'sheet'),head=node('tr'),filters=node('tr');
     for(const [key,label,kind,width]of cols){
       const th=node('th');th.style.minWidth=width+'px';th.setAttribute('aria-sort',view.sort===key?(view.dir>0?'ascending':'descending'):'none');
@@ -178,7 +183,7 @@ const CareerSheet=(()=>{
     const thead=node('thead');thead.append(head,filters);const tbody=node('tbody');
     for(const row of list){
       const tr=node('tr');for(const [key,,kind]of cols)tr.append(cell(row,key,kind));
-      const first=tr.querySelector('td:not(.sheet-fav)')||tr.firstChild;first.classList.add('sheet-open');first.tabIndex=0;first.title='Apri scheda completa';first.onclick=()=>showDetail(row);first.onkeydown=e=>{if(e.key==='Enter')showDetail(row);};
+      const first=tr.querySelector('td[data-key="company"]')||tr.querySelector('td:not(.sheet-fav):not(.sheet-score)')||tr.firstChild;first.classList.add('sheet-open');first.tabIndex=0;first.title='Apri scheda completa';first.onclick=()=>showDetail(row);first.onkeydown=e=>{if(e.key==='Enter')showDetail(row);};
       markRow(tr,row);tbody.append(tr);
     }
     table.append(thead,tbody);wrap.append(table);root.append(wrap);[wrap.scrollLeft,wrap.scrollTop]=scroll;
@@ -186,7 +191,7 @@ const CareerSheet=(()=>{
     const legend=node('p',undefined,'sheet-legend muted');
     for(const [id,label]of groups){const s=node('span',label,'legend-dot stage-'+id);legend.append(s);}
     legend.append(node('span','Follow-up scaduto','legend-dot cell-overdue'),node('span','Scadenza entro 3 giorni','legend-dot cell-urgent'));
-    root.append(legend,node('p','Clic sull’azienda per la scheda completa; clic sull’intestazione per ordinare; le modifiche si salvano cifrate.','muted sheet-help'));
+    root.append(legend,node('p','Clic sull’azienda per la scheda completa; clic sull’intestazione per ordinare (anche per affinità); nella riga dei filtri, sotto «Affinità», scrivi il punteggio minimo. Le modifiche si salvano cifrate.','muted sheet-help'));
     icons();
   }
   return {render,csv,rows,view,groupOf};
