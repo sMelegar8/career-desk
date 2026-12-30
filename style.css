@@ -800,3 +800,38 @@ dialog::backdrop{background:rgba(3,5,9,.68);-webkit-backdrop-filter:blur(3px);ba
 @media(prefers-reduced-motion:reduce){
   *,*::before,*::after{scroll-behavior:auto!important;animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}
 }
+
+/* Clearer sections (candidate request, 30 Dec 2026): every block is a card with its own header band, more air
+   between blocks, stronger lines between rows and a divider between the zones of a row. Looks only: no state. */
+#today-panel,.today-columns,.today-col{gap:24px}
+.today-section{border-color:var(--line-2);box-shadow:0 1px 0 rgba(255,255,255,.035) inset,0 12px 30px rgba(0,0,0,.3)}
+.today-section:not(.today-state)>h2{margin:-16px -18px 14px;padding:11px 18px;border-bottom:1px solid var(--line-2);border-radius:var(--r-l) var(--r-l) 0 0;background:rgba(160,178,210,.06);font-size:11px;color:var(--text-2)}
+.today-picks>h2{border-bottom-color:var(--accent-line)!important;background:rgba(142,197,255,.1)!important;color:var(--accent)!important}
+.today-section .compact-row{padding:11px 0}
+#list-view .metrics{margin-bottom:20px}
+.filter-bar{margin-bottom:18px;border-color:var(--line-2);box-shadow:0 12px 30px rgba(0,0,0,.32)}
+#results-status{margin-bottom:6px}
+.table-wrap{margin-top:14px;border-color:var(--line-2);box-shadow:0 12px 30px rgba(0,0,0,.3)}
+.favorite-watch{margin:22px 0;border-color:var(--line-2);box-shadow:0 12px 30px rgba(0,0,0,.3)}
+.detail-hero{margin-bottom:24px}
+.detail-section{margin-top:28px;padding-top:22px;border-top:1px solid var(--line-2)}
+.detail-section>h3{padding-left:11px;border-left:3px solid var(--accent-line)}
+@media(min-width:861px){
+  #list-table thead th{border-bottom:1px solid var(--line-2);background:rgba(160,178,210,.06)}
+  #list-table td{padding:17px 14px;border-top:1px solid var(--line-2)}
+  #list-table tbody tr:nth-child(even){background:rgba(160,178,210,.025)}
+  #list-table tbody tr:hover{background:rgba(142,197,255,.06)}
+  #list-table tbody td+td{border-left:1px solid var(--line)}
+}
+@media(min-width:761px) and (max-width:860px){
+  #list-table tbody tr{padding:17px 12px;border-top:1px solid var(--line-2)}
+}
+@media(max-width:760px){
+  #today-panel,.today-columns,.today-col{gap:18px}
+  .today-section:not(.today-state)>h2{margin:-14px -14px 12px;padding:10px 14px}
+  #list-table tbody{gap:18px}
+  #list-table tbody tr{border-color:var(--line-2);box-shadow:0 10px 24px rgba(0,0,0,.32)}
+  #list-table .cv-cell,#list-table .status-cell{padding-top:12px;border-top:1px solid var(--line-2)}
+  #list-table .cv-cell{margin-top:2px}
+  .table-wrap{margin-top:12px;box-shadow:none}
+}
