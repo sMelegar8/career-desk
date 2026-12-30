@@ -318,9 +318,11 @@ function renderFavoriteCompanies(){
   const date=(value,time=false)=>{const d=new Date(value);return value&&!isNaN(d)?(time?d.toLocaleString('it-IT',{dateStyle:'short',timeStyle:'short'}):d.toLocaleDateString('it-IT')):'non disponibile';};
   const cvLabel=key=>{const cv=(data.cv_options||[]).find(c=>String(c.key)===String(key));return cv?[cv.code,cv.label,cv.manual?'(scelta manuale)':''].filter(Boolean).join(' · '):key?'CV '+key:'In attesa di suggerimento';};
   const good=p=>['consigliata','da_valutare'].includes(favoriteScore(p)?.verdict);
+  // A starred posting is the candidate's own choice: no verdict filter hides it.
+  const starred=p=>!!p.job_id&&isFavorite({...p,id:'job:'+p.job_id,kind:'job',link:p.url});
   const sort=(a,b)=>(favoriteScore(b)?.score??-1)-(favoriteScore(a)?.score??-1)||String(a.title).localeCompare(String(b.title),'it');
   const head=node('div',undefined,'favorite-company-intro');
-  head.append(node('p','Siti ufficiali · Parma · aggiornamento ogni 3 giorni.','muted'),node('p',"Il valore su 5 è lo stesso punteggio in un'altra scala: è una stima, non una previsione.",'muted'),node('p',`Ultimo aggiornamento: ${date(data.last_scan_at,true)} · Prossimo: ${date(data.next_scan_due_at,true)}`,'muted'));
+  head.append(node('p','Siti ufficiali · Parma, oppure Nord Italia dove indicato · aggiornamento ogni 3 giorni.','muted'),node('p',"Il valore su 5 è lo stesso punteggio in un'altra scala: è una stima, non una previsione.",'muted'),node('p',`Ultimo aggiornamento: ${date(data.last_scan_at,true)} · Prossimo: ${date(data.next_scan_due_at,true)}`,'muted'));
   const filters=node('div',undefined,'favorite-company-filters'),label=node('label'),onlyNew=node('input');onlyNew.type='checkbox';onlyNew.id='favorite-company-new';onlyNew.checked=favoriteCompanyFilters.onlyNew;label.append(onlyNew,document.createTextNode('Solo nuove'));
   const discouragedLabel=node('label'),discouraged=node('input');discouraged.type='checkbox';discouraged.id='favorite-company-discouraged';discouraged.checked=favoriteCompanyFilters.showDiscouraged;
   const count=(data.companies||[]).flatMap(c=>c.postings||[]).filter(p=>p.active!==false&&favoriteScore(p)?.verdict==='sconsigliata').length;
@@ -330,18 +332,18 @@ function renderFavoriteCompanies(){
   const body=node('div');root.append(body);
   const draw=()=>{
     body.replaceChildren();let visibleCount=0;
-    const watch=(data.companies||[]).flatMap(company=>(company.postings||[]).filter(p=>p.active!==false&&good(p)&&(!favoriteCompanyFilters.onlyNew||p.is_new)).map(p=>({...p,company_name:company.name}))).sort(sort).slice(0,10);
+    const watch=(data.companies||[]).flatMap(company=>(company.postings||[]).filter(p=>p.active!==false&&(good(p)||starred(p))&&(!favoriteCompanyFilters.onlyNew||p.is_new)).map(p=>({...p,company_name:company.name}))).sort((a,b)=>starred(b)-starred(a)||sort(a,b)).slice(0,10);
     const strip=node('section',undefined,'favorite-watch');strip.append(node('h2','Da guardare'));
     if(!watch.length)strip.append(node('p','Nessuna posizione da guardare con questi filtri.','muted'));
-    for(const posting of watch){const row=node('div',undefined,'compact-row'),points=node('span',`${favoriteScore(posting).score}/100 · ${scoreOutOfFive(favoriteScore(posting).score)}/5`,'badge score-pill band-'+DeskUI.band(favoriteScore(posting).score));points.title=DeskUI.SCORE_SOURCE.favorite;row.append(node('span',posting.company_name+' · '+posting.title),points,safeLink(posting.url,'Apri'));appendFavoritePostingHints(row,posting);strip.append(row);}body.append(strip);
+    for(const posting of watch){const row=node('div',undefined,'compact-row'),score=favoriteScore(posting),points=score?node('span',`${score.score}/100 · ${scoreOutOfFive(score.score)}/5`,'badge score-pill band-'+DeskUI.band(score.score)):node('span','Analisi in attesa','badge');points.title=score?DeskUI.SCORE_SOURCE.favorite:'';row.append(node('span',(starred(posting)?'★ ':'')+posting.company_name+' · '+posting.title),points,safeLink(posting.url,'Apri'));appendFavoritePostingHints(row,posting);strip.append(row);}body.append(strip);
     for(const company of data.companies||[]){
       const section=node('details',undefined,'linkedin-section favorite-company'),postings=(company.postings||[]).filter(p=>p.active!==false),look=postings.filter(good).length,fresh=postings.filter(p=>p.is_new).length;
-      section.open=look>0||fresh>0;const header=node('summary');header.append(node('strong',`${company.name} · ${postings.length} posizioni · ${look} da guardare · ${fresh} nuove`));
+      section.open=look>0||fresh>0||postings.some(starred);const header=node('summary');const area=company.area_label&&company.area_label!=='Parma'?` · ${company.area_label}`:'';header.append(node('strong',`${company.name}${area} · ${postings.length} posizioni · ${look} da guardare · ${fresh} nuove`));
       if(company.status!=='ok')header.append(node('span',postings.length?'Dati del '+date(company.last_success_at)+' · aggiornamento da verificare':'Elenco non leggibile in automatico','notice'));
       section.append(header);
       if(company.status!=='ok'&&!postings.length){if(company.careers_url)header.append(safeLink(company.careers_url,'Apri il sito ufficiale'));}
       else section.append(node('p','Aggiornato '+date(company.last_success_at),'muted'));
-      const visible=postings.filter(p=>(favoriteCompanyFilters.showDiscouraged||favoriteScore(p)?.verdict!=='sconsigliata')&&(!favoriteCompanyFilters.onlyNew||p.is_new)&&(!favoriteCompanyFilters.verdict||(favoriteScore(p)?.verdict||'pending')===favoriteCompanyFilters.verdict)).sort(sort);
+      const visible=postings.filter(p=>(favoriteCompanyFilters.showDiscouraged||starred(p)||favoriteScore(p)?.verdict!=='sconsigliata')&&(!favoriteCompanyFilters.onlyNew||p.is_new)&&(!favoriteCompanyFilters.verdict||(favoriteScore(p)?.verdict||'pending')===favoriteCompanyFilters.verdict)).sort(sort);
       visibleCount+=visible.length;
       for(const posting of visible){
         const card=node('article',undefined,'linkedin-item favorite-company-posting'),heading=node('div',undefined,'linkedin-item-heading'),title=node('h3'),link=safeLink(posting.url,posting.title),badges=node('div',undefined,'linkedin-cv-badges'),score=favoriteScore(posting);
@@ -368,7 +370,8 @@ function renderFavoriteCompanies(){
         section.append(card);
       }
       if(!visible.length&&postings.length)section.append(node('p','Nessuna posizione corrisponde ai filtri.','muted'));
-      if(!postings.length&&company.status==='ok')section.append(node('p','Nessuna posizione aperta nell’area di Parma.','muted'));body.append(section);
+      if(!postings.length&&company.status==='ok')section.append(node('p',`Nessuna posizione aperta nell’area ${area?'del Nord Italia':'di Parma'}.`,'muted'));
+      const fieldSales=(company.notes||[]).filter(n=>n.kind==='field_sales').length;if(fieldSales)section.append(node('p',`Annunci per informatori scientifici e vendite sul territorio, esclusi dall’elenco: ${fieldSales}.`,'muted'));body.append(section);
     }
     const summary=node('p',`${visibleCount} posizioni mostrate`,'favorite-company-count');summary.setAttribute('role','status');body.prepend(summary);icons();
   };
